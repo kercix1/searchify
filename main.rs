@@ -1,9 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use eframe::egui::{
-    self, Align, Align2, Color32, CursorIcon, FontId, Frame, Layout, Margin, Pos2, Rect, RichText,
-    Rounding, ScrollArea, Sense, Stroke, Vec2, ViewportBuilder, ViewportCommand, ViewportId,
-    WindowLevel,
+    self, Align, Align2, Color32, CursorIcon, FontFamily, FontId, Frame, Layout, Margin, Pos2,
+    Rect, RichText, Rounding, ScrollArea, Sense, Stroke, Vec2, ViewportBuilder, ViewportCommand,
+    ViewportId, WindowLevel,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -15,13 +15,13 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tray_icon::{
-    menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
-    Icon, TrayIconBuilder,
-};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
 const APP_NAME: &str = "Searchify";
+const APP_VERSION: &str = "1.1.0";
+const APP_VERSION_LABEL: &str = "v1.1";
 const SETTINGS_TITLE: &str = "Searchify Settings";
+const TRAY_MENU_TITLE: &str = "SearchifyMenu";
 const STARTUP_TASK_NAME: &str = "Searchify";
 const STARTUP_REG_VALUE: &str = "Searchify";
 const OLD_STARTUP_NAME: &str = "DuckDuckGoWidget";
@@ -185,11 +185,133 @@ impl WindowLayer {
     ];
 }
 
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+enum AnimStyle {
+    Fluid,
+    Bouncy,
+    Snappy,
+    None,
+}
+
+impl AnimStyle {
+    fn label(self) -> &'static str {
+        match self {
+            AnimStyle::Fluid => "Fluid",
+            AnimStyle::Bouncy => "Bouncy",
+            AnimStyle::Snappy => "Snappy",
+            AnimStyle::None => "Off",
+        }
+    }
+
+    const ALL: [AnimStyle; 4] = [
+        AnimStyle::Fluid,
+        AnimStyle::Bouncy,
+        AnimStyle::Snappy,
+        AnimStyle::None,
+    ];
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+enum TypingAnimStyle {
+    WavePulse,
+    KeystrokeSpark,
+    SmoothCaret,
+    Combined,
+}
+
+impl TypingAnimStyle {
+    fn label(self) -> &'static str {
+        match self {
+            TypingAnimStyle::WavePulse => "Wave Pulse",
+            TypingAnimStyle::KeystrokeSpark => "Keystroke Spark",
+            TypingAnimStyle::SmoothCaret => "Smooth Caret",
+            TypingAnimStyle::Combined => "Combined",
+        }
+    }
+
+    fn description(self) -> &'static str {
+        match self {
+            TypingAnimStyle::WavePulse => "Glowing energy bar pulses smoothly along your text.",
+            TypingAnimStyle::KeystrokeSpark => "Crisp expanding ripple spark on every keystroke.",
+            TypingAnimStyle::SmoothCaret => "Spring-gliding accent bar tracks the end of your text.",
+            TypingAnimStyle::Combined => "Smooth caret, pulsing wave bar, and keystroke sparks.",
+        }
+    }
+
+    const ALL: [TypingAnimStyle; 4] = [
+        TypingAnimStyle::WavePulse,
+        TypingAnimStyle::KeystrokeSpark,
+        TypingAnimStyle::SmoothCaret,
+        TypingAnimStyle::Combined,
+    ];
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+enum TypingBarPos {
+    Bottom,
+    Top,
+    FullBorder,
+}
+
+impl TypingBarPos {
+    fn label(self) -> &'static str {
+        match self {
+            TypingBarPos::Bottom => "Bottom",
+            TypingBarPos::Top => "Top",
+            TypingBarPos::FullBorder => "Border",
+        }
+    }
+
+    const ALL: [TypingBarPos; 3] = [
+        TypingBarPos::Bottom,
+        TypingBarPos::Top,
+        TypingBarPos::FullBorder,
+    ];
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+enum TextAlign {
+    Left,
+    Center,
+}
+
+impl TextAlign {
+    fn label(self) -> &'static str {
+        match self {
+            TextAlign::Left => "Left",
+            TextAlign::Center => "Center",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+enum FontChoice {
+    Sans,
+    Mono,
+}
+
+impl FontChoice {
+    fn label(self) -> &'static str {
+        match self {
+            FontChoice::Sans => "Clean Sans",
+            FontChoice::Mono => "Monospace",
+        }
+    }
+
+    fn font_id(self, size: f32) -> FontId {
+        match self {
+            FontChoice::Sans => FontId::new(size, FontFamily::Proportional),
+            FontChoice::Mono => FontId::new(size, FontFamily::Monospace),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SettingsTab {
     General,
     SearchEngine,
     Appearance,
+    Animations,
     Position,
     Advanced,
 }
@@ -200,15 +322,17 @@ impl SettingsTab {
             SettingsTab::General => "General",
             SettingsTab::SearchEngine => "Search Engine",
             SettingsTab::Appearance => "Appearance",
+            SettingsTab::Animations => "Motion & Effects",
             SettingsTab::Position => "Position & Window",
             SettingsTab::Advanced => "Advanced",
         }
     }
 
-    const ALL: [SettingsTab; 5] = [
+    const ALL: [SettingsTab; 6] = [
         SettingsTab::General,
         SettingsTab::SearchEngine,
         SettingsTab::Appearance,
+        SettingsTab::Animations,
         SettingsTab::Position,
         SettingsTab::Advanced,
     ];
@@ -264,6 +388,36 @@ fn default_theme() -> ThemePreset {
 }
 fn default_layer() -> WindowLayer {
     WindowLayer::DesktopOnly
+}
+fn default_anim_style() -> AnimStyle {
+    AnimStyle::Fluid
+}
+fn default_typing_style() -> TypingAnimStyle {
+    TypingAnimStyle::Combined
+}
+fn default_typing_pos() -> TypingBarPos {
+    TypingBarPos::Bottom
+}
+fn default_text_align() -> TextAlign {
+    TextAlign::Left
+}
+fn default_font_choice() -> FontChoice {
+    FontChoice::Sans
+}
+fn default_accent() -> [u8; 3] {
+    [10, 132, 255]
+}
+fn default_anim_speed() -> f32 {
+    1.0
+}
+fn default_typing_thickness() -> f32 {
+    2.5
+}
+fn default_glow_intensity() -> f32 {
+    0.7
+}
+fn default_idle_dim() -> f32 {
+    1.0
 }
 fn default_custom_engine_url() -> String {
     "https://duckduckgo.com/?q={query}".to_string()
@@ -355,6 +509,58 @@ struct Settings {
     refocus_after_search: bool,
     #[serde(default = "default_true")]
     open_direct_urls: bool,
+
+    // Auto-update (GitHub Releases)
+    #[serde(default)]
+    github_repo: String,
+    #[serde(default = "default_true")]
+    auto_update: bool,
+    #[serde(default = "default_true")]
+    auto_install_updates: bool,
+
+    // Extra Appearance
+    #[serde(default = "default_accent")]
+    accent_color: [u8; 3],
+    #[serde(default)]
+    tint_icons_accent: bool,
+    #[serde(default = "default_text_align")]
+    text_align: TextAlign,
+    #[serde(default = "default_font_choice")]
+    font_choice: FontChoice,
+    #[serde(default = "default_true")]
+    show_clear_button: bool,
+    #[serde(default)]
+    show_enter_hint: bool,
+    #[serde(default = "default_idle_dim")]
+    idle_opacity_mult: f32,
+
+    // Animations & Typing Effects
+    #[serde(default = "default_true")]
+    animations_enabled: bool,
+    #[serde(default = "default_anim_style")]
+    anim_style: AnimStyle,
+    #[serde(default = "default_anim_speed")]
+    anim_speed: f32,
+    #[serde(default = "default_true")]
+    hover_glow: bool,
+    #[serde(default = "default_true")]
+    focus_glow: bool,
+    #[serde(default = "default_true")]
+    submit_bounce: bool,
+    #[serde(default = "default_true")]
+    icon_animations: bool,
+    #[serde(default = "default_true")]
+    typing_anim_enabled: bool,
+    #[serde(default = "default_typing_style")]
+    typing_anim_style: TypingAnimStyle,
+    #[serde(default = "default_typing_pos")]
+    typing_bar_pos: TypingBarPos,
+    #[serde(default = "default_accent")]
+    typing_anim_color: [u8; 3],
+    #[serde(default = "default_typing_thickness")]
+    typing_bar_thickness: f32,
+    #[serde(default = "default_glow_intensity")]
+    typing_glow_intensity: f32,
 }
 
 impl Default for Settings {
@@ -397,6 +603,29 @@ impl Default for Settings {
             clear_after_search: true,
             refocus_after_search: true,
             open_direct_urls: true,
+            github_repo: String::new(),
+            auto_update: true,
+            auto_install_updates: true,
+            accent_color: default_accent(),
+            tint_icons_accent: false,
+            text_align: default_text_align(),
+            font_choice: default_font_choice(),
+            show_clear_button: true,
+            show_enter_hint: false,
+            idle_opacity_mult: default_idle_dim(),
+            animations_enabled: true,
+            anim_style: default_anim_style(),
+            anim_speed: default_anim_speed(),
+            hover_glow: true,
+            focus_glow: true,
+            submit_bounce: true,
+            icon_animations: true,
+            typing_anim_enabled: true,
+            typing_anim_style: default_typing_style(),
+            typing_bar_pos: default_typing_pos(),
+            typing_anim_color: default_accent(),
+            typing_bar_thickness: default_typing_thickness(),
+            typing_glow_intensity: default_glow_intensity(),
         }
     }
 }
@@ -485,6 +714,10 @@ fn load_settings() -> Settings {
     s.opacity = s.opacity.clamp(80, 255);
     s.border_width = s.border_width.clamp(0.5, 4.0);
     s.sleep_after_secs = s.sleep_after_secs.clamp(5, 120);
+    s.anim_speed = s.anim_speed.clamp(0.4, 2.2);
+    s.typing_bar_thickness = s.typing_bar_thickness.clamp(1.0, 5.0);
+    s.typing_glow_intensity = s.typing_glow_intensity.clamp(0.0, 1.0);
+    s.idle_opacity_mult = s.idle_opacity_mult.clamp(0.25, 1.0);
     s.pos_dpi_scale = if s.pos_dpi_scale.is_finite() && s.pos_dpi_scale >= 0.5 {
         s.pos_dpi_scale
     } else {
@@ -547,19 +780,81 @@ fn create_tray_icon() -> Icon {
     Icon::from_rgba(rgba, size as u32, size as u32).expect("Failed to create tray icon")
 }
 
+// ---------- Lightweight Spring Physics ----------
+
+struct Spring {
+    value: f32,
+    vel: f32,
+}
+
+impl Spring {
+    fn new(v: f32) -> Self {
+        Self { value: v, vel: 0.0 }
+    }
+
+    fn step(&mut self, target: f32, dt: f32, style: AnimStyle, speed: f32) -> bool {
+        let dt = dt.clamp(0.001, 0.05) * speed.clamp(0.4, 2.2);
+        match style {
+            AnimStyle::None => {
+                self.value = target;
+                self.vel = 0.0;
+                false
+            }
+            AnimStyle::Snappy => {
+                let k = 28.0_f32;
+                self.value += (target - self.value) * (1.0 - (-k * dt).exp());
+                self.vel = 0.0;
+                if (target - self.value).abs() < 0.002 {
+                    self.value = target;
+                    false
+                } else {
+                    true
+                }
+            }
+            AnimStyle::Fluid => {
+                let k = 14.0_f32;
+                self.value += (target - self.value) * (1.0 - (-k * dt).exp());
+                self.vel = 0.0;
+                if (target - self.value).abs() < 0.002 {
+                    self.value = target;
+                    false
+                } else {
+                    true
+                }
+            }
+            AnimStyle::Bouncy => {
+                let stiffness = 240.0_f32;
+                let damping = 15.5_f32;
+                let accel = (target - self.value) * stiffness - self.vel * damping;
+                self.vel += accel * dt;
+                self.value += self.vel * dt;
+                if (target - self.value).abs() < 0.002 && self.vel.abs() < 0.01 {
+                    self.value = target;
+                    self.vel = 0.0;
+                    false
+                } else {
+                    true
+                }
+            }
+        }
+    }
+}
+
 // ---------- Instant Tray Signal ----------
 
 struct TraySignal {
+    open_menu: AtomicBool,
+    focus_widget: AtomicBool,
     open_settings: AtomicBool,
-    quit: AtomicBool,
     ctx: Mutex<Option<egui::Context>>,
 }
 
 impl TraySignal {
     fn new() -> Self {
         Self {
+            open_menu: AtomicBool::new(false),
+            focus_widget: AtomicBool::new(false),
             open_settings: AtomicBool::new(false),
-            quit: AtomicBool::new(false),
             ctx: Mutex::new(None),
         }
     }
@@ -571,28 +866,53 @@ impl TraySignal {
             }
         }
     }
+
+    fn wake(&self) {
+        if let Ok(guard) = self.ctx.lock() {
+            if let Some(c) = guard.as_ref() {
+                c.request_repaint();
+            }
+        }
+    }
 }
 
 // ---------- Windows Native Helpers ----------
 
 mod win_util {
     use super::{WindowLayer, APP_NAME};
-    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
-    use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
+    use std::ffi::c_void;
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcess, SetPriorityClass, ABOVE_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, FindWindowExW, FindWindowW, GetSystemMetrics, GetWindowRect, IsIconic,
-        SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST,
-        SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-        SM_YVIRTUALSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-        SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+        EnumWindows, FindWindowExW, FindWindowW, GetCursorPos, GetSystemMetrics, GetWindowRect,
+        IsIconic, SetForegroundWindow, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_BOTTOM,
+        HWND_NOTOPMOST, HWND_TOPMOST, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN,
+        SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
     };
 
     const GWLP_HWNDPARENT: i32 = -8;
+    const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 3;
+    const DWMWA_EXCLUDED_FROM_PEEK: u32 = 12;
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_DONOTROUND: u32 = 1;
 
+    #[link(name = "dwmapi")]
     extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: HWND,
+            dwattribute: u32,
+            pvattribute: *const c_void,
+            cbattribute: u32,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LoadLibraryA(lplibfilename: *const u8) -> isize;
+        fn GetProcAddress(hmodule: isize, lpprocname: *const u8) -> usize;
         fn SetProcessWorkingSetSize(
             hprocess: isize,
             dwminimumworkingsetsize: usize,
@@ -621,9 +941,82 @@ mod win_util {
         windows_sys::Win32::UI::WindowsAndMessaging::GetWindowLongW(hwnd, index) as isize
     }
 
-    pub fn find_widget_hwnd() -> HWND {
-        let title: Vec<u16> = APP_NAME.encode_utf16().chain(std::iter::once(0)).collect();
+    pub fn find_hwnd_by_title(title_str: &str) -> HWND {
+        let title: Vec<u16> = title_str.encode_utf16().chain(std::iter::once(0)).collect();
         unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) }
+    }
+
+    pub fn find_widget_hwnd() -> HWND {
+        find_hwnd_by_title(APP_NAME)
+    }
+
+    pub fn cursor_pos() -> (i32, i32) {
+        let mut pt = POINT { x: 0, y: 0 };
+        unsafe {
+            if GetCursorPos(&mut pt) != 0 {
+                (pt.x, pt.y)
+            } else {
+                (100, 100)
+            }
+        }
+    }
+
+    pub fn bring_to_front(hwnd: HWND) {
+        if hwnd != 0 {
+            unsafe {
+                SetForegroundWindow(hwnd);
+            }
+        }
+    }
+
+    /// Tells Windows DWM to skip fade/scale transitions, Aero Peek dimming, and forced
+    /// window rounding so clicking or pressing Win never causes a visual glitch.
+    pub fn configure_dwm_widget(hwnd: HWND) {
+        if hwnd == 0 {
+            return;
+        }
+        unsafe {
+            let one: u32 = 1;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_TRANSITIONS_FORCEDISABLED,
+                &one as *const u32 as *const c_void,
+                4,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_EXCLUDED_FROM_PEEK,
+                &one as *const u32 as *const c_void,
+                4,
+            );
+            let corner = DWMWCP_DONOTROUND;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                &corner as *const u32 as *const c_void,
+                4,
+            );
+        }
+    }
+
+    /// Enables native dark mode for Windows context menus (TextEdit menus, dialogs, etc.).
+    pub fn enable_dark_mode_menus() {
+        unsafe {
+            let hmod = LoadLibraryA(b"uxtheme.dll\0".as_ptr());
+            if hmod == 0 {
+                return;
+            }
+            let set_mode = GetProcAddress(hmod, 135usize as *const u8);
+            if set_mode != 0 {
+                let f: extern "system" fn(i32) -> i32 = std::mem::transmute(set_mode);
+                f(2); // ForceDark
+            }
+            let flush = GetProcAddress(hmod, 136usize as *const u8);
+            if flush != 0 {
+                let f: extern "system" fn() = std::mem::transmute(flush);
+                f();
+            }
+        }
     }
 
     pub fn get_window_rect(hwnd: HWND) -> Option<(i32, i32)> {
@@ -791,20 +1184,20 @@ mod win_util {
         }
     }
 
-    pub fn apply_rounded_region(hwnd: HWND, width: i32, height: i32, radius: i32) {
+    pub fn apply_size(hwnd: HWND, width: i32, height: i32) {
         if hwnd == 0 {
             return;
         }
         unsafe {
-            if radius <= 0 {
-                SetWindowRgn(hwnd, 0, 1);
-            } else {
-                let d = radius * 2;
-                let hrgn = CreateRoundRectRgn(0, 0, width + 1, height + 1, d, d);
-                if hrgn != 0 {
-                    SetWindowRgn(hwnd, hrgn, 1);
-                }
-            }
+            SetWindowPos(
+                hwnd,
+                0,
+                0,
+                0,
+                width.max(100),
+                height.max(30),
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
         }
     }
 
@@ -828,29 +1221,23 @@ mod win_util {
 
 mod win_startup {
     use super::{OLD_STARTUP_NAME, STARTUP_REG_VALUE, STARTUP_TASK_NAME};
-    use std::fs;
     use std::os::windows::process::CommandExt;
-    use std::path::Path;
     use std::process::Command;
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY,
-        HKEY_CURRENT_USER, KEY_SET_VALUE, REG_DWORD, REG_SZ,
+        HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_SET_VALUE, REG_DWORD, REG_SZ,
     };
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const KEY_WOW64_64KEY: u32 = 0x0100;
     const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
     const SERIALIZE_KEY: &str =
         "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize";
+    const APPROVED_KEY: &str =
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
 
     fn to_wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
-    }
-
-    fn xml_escape(s: &str) -> String {
-        s.replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-            .replace('"', "&quot;")
     }
 
     fn is_admin() -> bool {
@@ -861,17 +1248,17 @@ mod win_startup {
             .unwrap_or(false)
     }
 
-    fn disable_explorer_startup_delay() -> bool {
+    fn disable_explorer_startup_delay(root: HKEY) -> bool {
         let subkey = to_wide(SERIALIZE_KEY);
         let mut hkey: HKEY = 0;
         unsafe {
             if RegCreateKeyExW(
-                HKEY_CURRENT_USER,
+                root,
                 subkey.as_ptr(),
                 0,
                 std::ptr::null(),
                 0,
-                KEY_SET_VALUE,
+                KEY_SET_VALUE | KEY_WOW64_64KEY,
                 std::ptr::null(),
                 &mut hkey,
                 std::ptr::null_mut(),
@@ -889,17 +1276,17 @@ mod win_startup {
         }
     }
 
-    fn set_run_key(exe_path: &str) -> bool {
+    fn set_run_key(root: HKEY, exe_path: &str) -> bool {
         let subkey = to_wide(RUN_KEY);
         let val_name = to_wide(STARTUP_REG_VALUE);
         let data = to_wide(&format!("\"{}\"", exe_path));
         let mut hkey: HKEY = 0;
         unsafe {
             if RegOpenKeyExW(
-                HKEY_CURRENT_USER,
+                root,
                 subkey.as_ptr(),
                 0,
-                KEY_SET_VALUE,
+                KEY_SET_VALUE | KEY_WOW64_64KEY,
                 &mut hkey,
             ) != 0
             {
@@ -919,16 +1306,16 @@ mod win_startup {
         }
     }
 
-    fn remove_run_value(name: &str) {
-        let subkey = to_wide(RUN_KEY);
+    fn remove_reg_value(root: HKEY, key_path: &str, name: &str) {
+        let subkey = to_wide(key_path);
         let val_name = to_wide(name);
         let mut hkey: HKEY = 0;
         unsafe {
             if RegOpenKeyExW(
-                HKEY_CURRENT_USER,
+                root,
                 subkey.as_ptr(),
                 0,
-                KEY_SET_VALUE,
+                KEY_SET_VALUE | KEY_WOW64_64KEY,
                 &mut hkey,
             ) == 0
             {
@@ -947,101 +1334,21 @@ mod win_startup {
 
     fn cleanup_old_entries() {
         delete_task(OLD_STARTUP_NAME);
-        remove_run_value(OLD_STARTUP_NAME);
-    }
-
-    fn create_priority_task_xml(exe_path: &str, elevated: bool) -> Result<(), String> {
-        let work_dir = Path::new(exe_path)
-            .parent()
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_default();
-        let (run_level, priority) = if elevated {
-            ("HighestAvailable", 2)
-        } else {
-            ("LeastPrivilege", 4)
-        };
-
-        let xml = format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n\
-<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n\
-  <Triggers>\r\n\
-    <LogonTrigger>\r\n\
-      <Enabled>true</Enabled>\r\n\
-      <Delay>PT0S</Delay>\r\n\
-    </LogonTrigger>\r\n\
-  </Triggers>\r\n\
-  <Principals>\r\n\
-    <Principal id=\"Author\">\r\n\
-      <LogonType>InteractiveToken</LogonType>\r\n\
-      <RunLevel>{run_level}</RunLevel>\r\n\
-    </Principal>\r\n\
-  </Principals>\r\n\
-  <Settings>\r\n\
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n\
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n\
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\r\n\
-    <AllowHardTerminate>true</AllowHardTerminate>\r\n\
-    <StartWhenAvailable>true</StartWhenAvailable>\r\n\
-    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>\r\n\
-    <AllowStartOnDemand>true</AllowStartOnDemand>\r\n\
-    <Enabled>true</Enabled>\r\n\
-    <Hidden>false</Hidden>\r\n\
-    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\r\n\
-    <Priority>{priority}</Priority>\r\n\
-  </Settings>\r\n\
-  <Actions Context=\"Author\">\r\n\
-    <Exec>\r\n\
-      <Command>{cmd}</Command>\r\n\
-      <WorkingDirectory>{wd}</WorkingDirectory>\r\n\
-    </Exec>\r\n\
-  </Actions>\r\n\
-</Task>\r\n",
-            cmd = xml_escape(exe_path),
-            wd = xml_escape(&work_dir),
-        );
-
-        let xml_path = std::env::temp_dir().join("searchify_task.xml");
-        let mut utf16 = Vec::with_capacity(xml.len() * 2 + 2);
-        utf16.extend_from_slice(&[0xFF, 0xFE]);
-        for u in xml.encode_utf16() {
-            utf16.extend_from_slice(&u.to_le_bytes());
-        }
-        fs::write(&xml_path, utf16).map_err(|_| "Could not write task XML.".to_string())?;
-
-        let out = Command::new("schtasks")
-            .args([
-                "/Create",
-                "/TN",
-                STARTUP_TASK_NAME,
-                "/XML",
-                &xml_path.to_string_lossy(),
-                "/F",
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
-
-        let _ = fs::remove_file(&xml_path);
-
-        match out {
-            Ok(o) if o.status.success() => Ok(()),
-            Ok(o) => {
-                let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
-                Err(if err.is_empty() {
-                    "Task Scheduler rejected the startup task.".to_string()
-                } else {
-                    err
-                })
-            }
-            Err(_) => Err("Could not run schtasks.exe.".to_string()),
-        }
+        delete_task(STARTUP_TASK_NAME);
+        remove_reg_value(HKEY_CURRENT_USER, RUN_KEY, OLD_STARTUP_NAME);
+        remove_reg_value(HKEY_LOCAL_MACHINE, RUN_KEY, OLD_STARTUP_NAME);
     }
 
     pub fn apply(enabled: bool, fast_startup: bool, admin_priority: bool) -> (bool, String) {
         cleanup_old_entries();
 
         if !enabled {
-            delete_task(STARTUP_TASK_NAME);
-            remove_run_value(STARTUP_REG_VALUE);
+            remove_reg_value(HKEY_CURRENT_USER, RUN_KEY, STARTUP_REG_VALUE);
+            remove_reg_value(HKEY_CURRENT_USER, APPROVED_KEY, STARTUP_REG_VALUE);
+            if is_admin() {
+                remove_reg_value(HKEY_LOCAL_MACHINE, RUN_KEY, STARTUP_REG_VALUE);
+                remove_reg_value(HKEY_LOCAL_MACHINE, APPROVED_KEY, STARTUP_REG_VALUE);
+            }
             return (true, "Startup disabled.".to_string());
         }
 
@@ -1050,6 +1357,8 @@ mod win_startup {
             Err(_) => return (false, "Could not locate searchify.exe.".to_string()),
         };
 
+        // Windows runs HKLM\Run BEFORE HKCU\Run, Startup folder, and Task Scheduler tasks.
+        // Task Scheduler <LogonTrigger> is intentionally deferred by Windows, so we remove it.
         if admin_priority {
             if !is_admin() {
                 return (
@@ -1058,43 +1367,41 @@ mod win_startup {
                         .to_string(),
                 );
             }
-            let _ = disable_explorer_startup_delay();
-            match create_priority_task_xml(&exe_path, true) {
-                Ok(()) => {
-                    remove_run_value(STARTUP_REG_VALUE);
-                    (
-                        true,
-                        "High-priority admin startup active (Priority 2, zero delay).".to_string(),
-                    )
-                }
-                Err(e) => (false, format!("Admin task failed: {}", e)),
+            let _ = disable_explorer_startup_delay(HKEY_LOCAL_MACHINE);
+            let _ = disable_explorer_startup_delay(HKEY_CURRENT_USER);
+            if set_run_key(HKEY_LOCAL_MACHINE, &exe_path) {
+                remove_reg_value(HKEY_LOCAL_MACHINE, APPROVED_KEY, STARTUP_REG_VALUE);
+                remove_reg_value(HKEY_CURRENT_USER, RUN_KEY, STARTUP_REG_VALUE);
+                (
+                    true,
+                    "Earliest startup active via HKLM\\Run (runs before HKCU, Startup folder, and scheduled tasks)."
+                        .to_string(),
+                )
+            } else {
+                (false, "Failed to write HKLM Run registry entry.".to_string())
             }
         } else if fast_startup {
-            let delay_ok = disable_explorer_startup_delay();
-            match create_priority_task_xml(&exe_path, false) {
-                Ok(()) => {
-                    remove_run_value(STARTUP_REG_VALUE);
-                    let msg = if delay_ok {
-                        "Fast startup active (Priority 4 task + Windows 10s delay disabled)."
-                    } else {
-                        "Fast startup active (Priority 4 task, zero delay)."
-                    };
-                    (true, msg.to_string())
-                }
-                Err(_) => {
-                    if set_run_key(&exe_path) {
-                        (
-                            true,
-                            "Using Run key with Explorer startup delay disabled.".to_string(),
-                        )
-                    } else {
-                        (false, "Failed to register startup entry.".to_string())
-                    }
-                }
+            if is_admin() {
+                remove_reg_value(HKEY_LOCAL_MACHINE, RUN_KEY, STARTUP_REG_VALUE);
+            }
+            let delay_ok = disable_explorer_startup_delay(HKEY_CURRENT_USER);
+            if set_run_key(HKEY_CURRENT_USER, &exe_path) {
+                remove_reg_value(HKEY_CURRENT_USER, APPROVED_KEY, STARTUP_REG_VALUE);
+                let msg = if delay_ok {
+                    "Fast startup active (HKCU\\Run + Explorer startup delay disabled)."
+                } else {
+                    "Fast startup active (HKCU\\Run)."
+                };
+                (true, msg.to_string())
+            } else {
+                (false, "Failed to write Windows Run registry entry.".to_string())
             }
         } else {
-            delete_task(STARTUP_TASK_NAME);
-            if set_run_key(&exe_path) {
+            if is_admin() {
+                remove_reg_value(HKEY_LOCAL_MACHINE, RUN_KEY, STARTUP_REG_VALUE);
+            }
+            if set_run_key(HKEY_CURRENT_USER, &exe_path) {
+                remove_reg_value(HKEY_CURRENT_USER, APPROVED_KEY, STARTUP_REG_VALUE);
                 (
                     true,
                     "Standard startup enabled (Windows Run key).".to_string(),
@@ -1106,40 +1413,475 @@ mod win_startup {
     }
 }
 
+// ---------- Lightweight GitHub Auto-Updater ----------
+
+mod updater {
+    use super::APP_VERSION;
+    use eframe::egui;
+    use serde::Deserialize;
+    use std::fs;
+    use std::io::Read;
+    use std::os::windows::process::CommandExt;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    };
+    use std::thread;
+    use std::time::Duration;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const UPDATE_TMP_NAME: &str = "searchify_update.exe";
+    const MIN_EXE_BYTES: u64 = 100_000;
+
+    #[derive(Deserialize)]
+    struct GhRelease {
+        tag_name: String,
+        #[serde(default)]
+        html_url: String,
+        #[serde(default)]
+        assets: Vec<GhAsset>,
+    }
+
+    #[derive(Deserialize)]
+    struct GhAsset {
+        name: String,
+        browser_download_url: String,
+    }
+
+    #[derive(Clone)]
+    pub enum UpdatePhase {
+        Idle,
+        Checking,
+        UpToDate,
+        Available {
+            version: String,
+            download_url: String,
+            release_url: String,
+        },
+        Downloading {
+            version: String,
+        },
+        ReadyToApply {
+            version: String,
+            tmp_path: PathBuf,
+        },
+        Error(String),
+    }
+
+    pub struct UpdateState {
+        busy: AtomicBool,
+        phase: Mutex<UpdatePhase>,
+        ctx: Mutex<Option<egui::Context>>,
+    }
+
+    impl UpdateState {
+        pub fn new() -> Self {
+            Self {
+                busy: AtomicBool::new(false),
+                phase: Mutex::new(UpdatePhase::Idle),
+                ctx: Mutex::new(None),
+            }
+        }
+
+        pub fn bind_context(&self, ctx: &egui::Context) {
+            if let Ok(mut guard) = self.ctx.lock() {
+                if guard.is_none() {
+                    *guard = Some(ctx.clone());
+                }
+            }
+        }
+
+        pub fn phase(&self) -> UpdatePhase {
+            self.phase
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or(UpdatePhase::Idle)
+        }
+
+        pub fn set_phase(&self, phase: UpdatePhase) {
+            if let Ok(mut guard) = self.phase.lock() {
+                *guard = phase;
+            }
+            if let Ok(guard) = self.ctx.lock() {
+                if let Some(c) = guard.as_ref() {
+                    c.request_repaint();
+                }
+            }
+        }
+
+        pub fn take_ready_to_apply(&self) -> Option<(String, PathBuf)> {
+            let mut guard = self.phase.lock().ok()?;
+            if let UpdatePhase::ReadyToApply { version, tmp_path } = guard.clone() {
+                *guard = UpdatePhase::Downloading {
+                    version: version.clone(),
+                };
+                Some((version, tmp_path))
+            } else {
+                None
+            }
+        }
+    }
+
+    fn curl_bin() -> &'static str {
+        const SYS_CURL: &str = r"C:\Windows\System32\curl.exe";
+        if Path::new(SYS_CURL).exists() {
+            SYS_CURL
+        } else {
+            "curl.exe"
+        }
+    }
+
+    fn temp_update_path() -> Result<PathBuf, String> {
+        let exe = std::env::current_exe().map_err(|_| "Could not locate searchify.exe.".to_string())?;
+        let dir = exe
+            .parent()
+            .ok_or_else(|| "Could not determine application folder.".to_string())?;
+        Ok(dir.join(UPDATE_TMP_NAME))
+    }
+
+    pub fn cleanup_leftover() {
+        if let Ok(path) = temp_update_path() {
+            if path.exists() {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+
+    pub fn normalize_repo(input: &str) -> Option<String> {
+        let s = input.trim().trim_end_matches('/');
+        if s.is_empty() {
+            return None;
+        }
+        let path = s
+            .strip_prefix("https://github.com/")
+            .or_else(|| s.strip_prefix("http://github.com/"))
+            .or_else(|| s.strip_prefix("github.com/"))
+            .unwrap_or(s);
+        let mut parts = path.split('/').filter(|p| !p.is_empty());
+        let owner = parts.next()?;
+        let raw_repo = parts.next()?;
+        let repo = raw_repo.strip_suffix(".git").unwrap_or(raw_repo);
+        let valid = |p: &str| {
+            !p.is_empty()
+                && p.len() <= 100
+                && p.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        };
+        if valid(owner) && valid(repo) {
+            Some(format!("{}/{}", owner, repo))
+        } else {
+            None
+        }
+    }
+
+    fn parse_version(raw: &str) -> Option<Vec<u32>> {
+        let cleaned = raw.trim().trim_start_matches(['v', 'V']);
+        let core = cleaned.split(['-', '+']).next()?.trim();
+        if core.is_empty() {
+            return None;
+        }
+        let parts: Vec<u32> = core
+            .split('.')
+            .map(|p| p.parse::<u32>().ok())
+            .collect::<Option<Vec<_>>>()?;
+        if parts.is_empty() {
+            None
+        } else {
+            Some(parts)
+        }
+    }
+
+    fn is_newer_version(remote: &str, current: &str) -> bool {
+        let (Some(r), Some(c)) = (parse_version(remote), parse_version(current)) else {
+            return false;
+        };
+        let max_len = r.len().max(c.len());
+        for i in 0..max_len {
+            let rv = *r.get(i).unwrap_or(&0);
+            let cv = *c.get(i).unwrap_or(&0);
+            if rv != cv {
+                return rv > cv;
+            }
+        }
+        false
+    }
+
+    fn is_allowed_download_url(url: &str) -> bool {
+        (url.starts_with("https://github.com/")
+            || url.starts_with("https://objects.githubusercontent.com/"))
+            && !url.chars().any(|c| c.is_control() || c == '"')
+    }
+
+    fn fetch_latest_release(slug: &str) -> Result<GhRelease, String> {
+        let api_url = format!("https://api.github.com/repos/{}/releases/latest", slug);
+        let out = Command::new(curl_bin())
+            .args([
+                "-sSL",
+                "--max-time",
+                "15",
+                "-H",
+                "Accept: application/vnd.github+json",
+                "-H",
+                "User-Agent: Searchify-Updater",
+                "-w",
+                "\n%{http_code}",
+                &api_url,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|_| "Could not run Windows curl.exe to check updates.".to_string())?;
+
+        if !out.status.success() {
+            return Err("Could not reach GitHub. Check your internet connection.".to_string());
+        }
+
+        let raw = String::from_utf8_lossy(&out.stdout);
+        let (body, code_str) = raw.rsplit_once('\n').unwrap_or((raw.as_ref(), "0"));
+        let code: u16 = code_str.trim().parse().unwrap_or(0);
+        match code {
+            200 => serde_json::from_str::<GhRelease>(body)
+                .map_err(|_| "Unexpected response from GitHub Releases.".to_string()),
+            404 => Err("No published release found for that GitHub repo yet.".to_string()),
+            403 => Err("GitHub rate limit reached. Try again in a bit.".to_string()),
+            _ => Err(format!("GitHub returned HTTP {}.", code)),
+        }
+    }
+
+    fn download_and_verify(url: &str) -> Result<PathBuf, String> {
+        if !is_allowed_download_url(url) {
+            return Err("Release asset URL is not from GitHub.".to_string());
+        }
+        let tmp_path = temp_update_path()?;
+        if tmp_path.exists() {
+            let _ = fs::remove_file(&tmp_path);
+        }
+
+        let out = Command::new(curl_bin())
+            .args([
+                "-fSL",
+                "--max-time",
+                "120",
+                "-H",
+                "User-Agent: Searchify-Updater",
+                "-o",
+            ])
+            .arg(&tmp_path)
+            .arg(url)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|_| "Could not run Windows curl.exe to download update.".to_string())?;
+
+        if !out.status.success() {
+            let _ = fs::remove_file(&tmp_path);
+            return Err("Failed to download update (check permissions or internet).".to_string());
+        }
+
+        let meta = fs::metadata(&tmp_path)
+            .map_err(|_| "Downloaded update file could not be read.".to_string())?;
+        if meta.len() < MIN_EXE_BYTES {
+            let _ = fs::remove_file(&tmp_path);
+            return Err("Downloaded file is too small to be a valid executable.".to_string());
+        }
+
+        let mut magic = [0u8; 2];
+        let mut f = fs::File::open(&tmp_path)
+            .map_err(|_| "Could not verify downloaded executable.".to_string())?;
+        f.read_exact(&mut magic)
+            .map_err(|_| "Could not read downloaded executable header.".to_string())?;
+        if &magic != b"MZ" {
+            let _ = fs::remove_file(&tmp_path);
+            return Err("Downloaded file is not a valid Windows .exe.".to_string());
+        }
+
+        Ok(tmp_path)
+    }
+
+    pub fn spawn_check(
+        state: Arc<UpdateState>,
+        repo_input: String,
+        auto_install: bool,
+        startup_delay: bool,
+    ) {
+        let Some(slug) = normalize_repo(&repo_input) else {
+            if !startup_delay {
+                state.set_phase(UpdatePhase::Error(
+                    "Enter a valid GitHub repo (e.g. username/searchify).".to_string(),
+                ));
+            }
+            return;
+        };
+
+        if state
+            .busy
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+
+        thread::spawn(move || {
+            if startup_delay {
+                thread::sleep(Duration::from_secs(3));
+            }
+            state.set_phase(UpdatePhase::Checking);
+
+            match fetch_latest_release(&slug) {
+                Ok(rel) => {
+                    if !is_newer_version(&rel.tag_name, APP_VERSION) {
+                        state.set_phase(UpdatePhase::UpToDate);
+                    } else {
+                        let asset = rel
+                            .assets
+                            .iter()
+                            .find(|a| {
+                                let lower = a.name.to_lowercase();
+                                lower.ends_with(".exe") && lower.contains("searchify")
+                            })
+                            .or_else(|| rel.assets.iter().find(|a| a.name.to_lowercase().ends_with(".exe")));
+
+                        if let Some(exe_asset) = asset {
+                            if auto_install {
+                                state.set_phase(UpdatePhase::Downloading {
+                                    version: rel.tag_name.clone(),
+                                });
+                                match download_and_verify(&exe_asset.browser_download_url) {
+                                    Ok(tmp_path) => {
+                                        state.set_phase(UpdatePhase::ReadyToApply {
+                                            version: rel.tag_name,
+                                            tmp_path,
+                                        });
+                                    }
+                                    Err(e) => state.set_phase(UpdatePhase::Error(e)),
+                                }
+                            } else {
+                                state.set_phase(UpdatePhase::Available {
+                                    version: rel.tag_name,
+                                    download_url: exe_asset.browser_download_url.clone(),
+                                    release_url: rel.html_url,
+                                });
+                            }
+                        } else {
+                            state.set_phase(UpdatePhase::Available {
+                                version: rel.tag_name,
+                                download_url: String::new(),
+                                release_url: rel.html_url,
+                            });
+                        }
+                    }
+                }
+                Err(e) => state.set_phase(UpdatePhase::Error(e)),
+            }
+
+            state.busy.store(false, Ordering::SeqCst);
+        });
+    }
+
+    pub fn spawn_download(state: Arc<UpdateState>, version: String, download_url: String) {
+        if state
+            .busy
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+        thread::spawn(move || {
+            state.set_phase(UpdatePhase::Downloading {
+                version: version.clone(),
+            });
+            match download_and_verify(&download_url) {
+                Ok(tmp_path) => state.set_phase(UpdatePhase::ReadyToApply { version, tmp_path }),
+                Err(e) => state.set_phase(UpdatePhase::Error(e)),
+            }
+            state.busy.store(false, Ordering::SeqCst);
+        });
+    }
+
+    pub fn launch_apply_script(tmp_path: &Path) -> Result<(), String> {
+        let exe_path =
+            std::env::current_exe().map_err(|_| "Could not locate searchify.exe.".to_string())?;
+        let src = tmp_path.to_string_lossy().replace('%', "%%");
+        let dst = exe_path.to_string_lossy().replace('%', "%%");
+        let script = format!(
+            "@echo off\r\n\
+setlocal\r\n\
+set \"SRC={src}\"\r\n\
+set \"DST={dst}\"\r\n\
+for /l %%i in (1,1,20) do (\r\n\
+  move /Y \"%SRC%\" \"%DST%\" >nul 2>&1 && goto launched\r\n\
+  ping 127.0.0.1 -n 2 >nul\r\n\
+)\r\n\
+goto done\r\n\
+:launched\r\n\
+start \"\" \"%DST%\"\r\n\
+:done\r\n\
+del \"%~f0\" >nul 2>&1\r\n"
+        );
+        let script_path = std::env::temp_dir().join("searchify_apply_update.cmd");
+        fs::write(&script_path, script)
+            .map_err(|_| "Could not write update helper script.".to_string())?;
+
+        Command::new("cmd")
+            .args(["/D", "/C", "call"])
+            .arg(&script_path)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|_| "Could not launch update installer.".to_string())?;
+        Ok(())
+    }
+}
+
 // ---------- Entry Point ----------
 
 fn main() -> eframe::Result<()> {
+    updater::cleanup_leftover();
     let settings = load_settings();
     win_util::apply_priority(settings.high_priority);
 
-    // Minimal tray menu: Settings above Quit
-    let menu = Menu::new();
-    let m_settings = MenuItem::new("Settings", true, None);
-    let m_quit = MenuItem::new("Quit", true, None);
-    let _ = menu.append_items(&[&m_settings, &PredefinedMenuItem::separator(), &m_quit]);
+    let update_state = Arc::new(updater::UpdateState::new());
+    if settings.auto_update && !settings.github_repo.trim().is_empty() {
+        updater::spawn_check(
+            update_state.clone(),
+            settings.github_repo.clone(),
+            settings.auto_install_updates,
+            true,
+        );
+    }
+
+    win_util::enable_dark_mode_menus();
 
     let signal = Arc::new(TraySignal::new());
     let sig_cb = signal.clone();
-    let s_id = m_settings.id().clone();
-    let q_id = m_quit.id().clone();
-
-    MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
-        if event.id == s_id {
+    TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| match event {
+        TrayIconEvent::Click {
+            button: MouseButton::Right,
+            button_state: MouseButtonState::Up,
+            ..
+        } => {
+            sig_cb.open_menu.store(true, Ordering::SeqCst);
+            sig_cb.wake();
+        }
+        TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        } => {
+            sig_cb.focus_widget.store(true, Ordering::SeqCst);
+            sig_cb.wake();
+        }
+        TrayIconEvent::DoubleClick {
+            button: MouseButton::Left,
+            ..
+        } => {
             sig_cb.open_settings.store(true, Ordering::SeqCst);
-        } else if event.id == q_id {
-            sig_cb.quit.store(true, Ordering::SeqCst);
+            sig_cb.wake();
         }
-        if let Ok(guard) = sig_cb.ctx.lock() {
-            if let Some(c) = guard.as_ref() {
-                c.request_repaint();
-            }
-        }
+        _ => {}
     }));
 
     let _tray = TrayIconBuilder::new()
-        .with_menu(Box::new(menu))
-        .with_menu_on_left_click(false)
-        .with_tooltip("Searchify (Right-click for Settings)")
+        .with_tooltip("Searchify (Right-click for Menu)")
         .with_icon(create_tray_icon())
         .build()
         .expect("Failed to build tray icon");
@@ -1181,7 +1923,7 @@ fn main() -> eframe::Result<()> {
             style.visuals.window_shadow = egui::epaint::Shadow::NONE;
             style.visuals.popup_shadow = egui::epaint::Shadow::NONE;
             cc.egui_ctx.set_style(style);
-            Ok(Box::new(SearchifyApp::new(settings, signal)))
+            Ok(Box::new(SearchifyApp::new(settings, signal, update_state)))
         }),
     )
 }
@@ -1193,26 +1935,53 @@ struct SearchifyApp {
     settings: Settings,
     settings_path_str: String,
     tray_signal: Arc<TraySignal>,
+    update_state: Arc<updater::UpdateState>,
 
     widget_hwnd: isize,
+    applied_dwm_widget: bool,
     applied_desktop_owner: bool,
     applied_toolwindow: Option<bool>,
     restore_frames_left: u8,
-    region_applied: bool,
-    last_applied_ppp: f32,
     last_observed_pos: Option<(i32, i32)>,
     last_move_time: Option<Instant>,
     pos_dirty: bool,
     live_pos: Option<(i32, i32)>,
+    press_origin: Option<Pos2>,
+    is_dragging_widget: bool,
+    pending_widget_resize: bool,
+    pending_widget_layer: bool,
+    pending_focus_search: bool,
+
+    // Animations & Typing Effects
+    hover_spring: Spring,
+    focus_spring: Spring,
+    submit_spring: Spring,
+    typing_energy: Spring,
+    caret_x_spring: Spring,
+    typing_pulses: Vec<(f32, Instant)>,
+    last_query_len: usize,
+    last_frame_time: Instant,
+    preview_bounce: Spring,
+    preview_energy: Spring,
+    preview_pulses: Vec<(f32, Instant)>,
 
     last_active_time: Instant,
     is_sleeping: bool,
     ram_status: Option<String>,
 
+    // Custom Dark Tray Popup
+    tray_menu_open: bool,
+    tray_menu_pos: (f32, f32),
+    tray_menu_opened_at: Instant,
+    tray_menu_focused_once: bool,
+
+    // Settings Window
     settings_alive: bool,
     settings_visible: bool,
     settings_needs_focus: bool,
     settings_theme_applied: bool,
+    sidebar_expanded: bool,
+    last_win_narrow: bool,
     active_tab: SettingsTab,
     tab_history: Vec<SettingsTab>,
     history_idx: usize,
@@ -1222,30 +1991,57 @@ struct SearchifyApp {
 }
 
 impl SearchifyApp {
-    fn new(settings: Settings, tray_signal: Arc<TraySignal>) -> Self {
+    fn new(
+        settings: Settings,
+        tray_signal: Arc<TraySignal>,
+        update_state: Arc<updater::UpdateState>,
+    ) -> Self {
         let live_pos = settings.pos_x.zip(settings.pos_y);
+        let now = Instant::now();
         Self {
             query: String::new(),
             settings,
             settings_path_str: settings_path().to_string_lossy().to_string(),
             tray_signal,
+            update_state,
             widget_hwnd: 0,
+            applied_dwm_widget: false,
             applied_desktop_owner: false,
             applied_toolwindow: None,
             restore_frames_left: 3,
-            region_applied: false,
-            last_applied_ppp: 1.0,
             last_observed_pos: live_pos,
             last_move_time: None,
             pos_dirty: false,
             live_pos,
-            last_active_time: Instant::now(),
+            press_origin: None,
+            is_dragging_widget: false,
+            pending_widget_resize: false,
+            pending_widget_layer: false,
+            pending_focus_search: false,
+            hover_spring: Spring::new(0.0),
+            focus_spring: Spring::new(0.0),
+            submit_spring: Spring::new(0.0),
+            typing_energy: Spring::new(0.0),
+            caret_x_spring: Spring::new(0.0),
+            typing_pulses: Vec::new(),
+            last_query_len: 0,
+            last_frame_time: now,
+            preview_bounce: Spring::new(0.0),
+            preview_energy: Spring::new(0.0),
+            preview_pulses: Vec::new(),
+            last_active_time: now,
             is_sleeping: false,
             ram_status: None,
+            tray_menu_open: false,
+            tray_menu_pos: (100.0, 100.0),
+            tray_menu_opened_at: now,
+            tray_menu_focused_once: false,
             settings_alive: false,
             settings_visible: false,
             settings_needs_focus: false,
             settings_theme_applied: false,
+            sidebar_expanded: true,
+            last_win_narrow: false,
             active_tab: SettingsTab::General,
             tab_history: vec![SettingsTab::General],
             history_idx: 0,
@@ -1361,23 +2157,45 @@ impl SearchifyApp {
         save_settings(&self.settings);
     }
 
+    fn open_tray_menu(&mut self, ctx: &egui::Context) {
+        let ppp = ctx.pixels_per_point().max(0.5);
+        let (cx, cy) = win_util::cursor_pos();
+        let menu_w = (192.0 * ppp) as i32;
+        let menu_h = (132.0 * ppp) as i32;
+        let (px, py) =
+            win_util::clamp_to_virtual_screen(cx - menu_w + (8.0 * ppp) as i32, cy - menu_h - (6.0 * ppp) as i32, menu_w, menu_h);
+        self.tray_menu_pos = (px as f32 / ppp, py as f32 / ppp);
+        self.tray_menu_open = true;
+        self.tray_menu_opened_at = Instant::now();
+        self.tray_menu_focused_once = false;
+        self.last_active_time = Instant::now();
+        self.is_sleeping = false;
+        ctx.request_repaint();
+    }
+
+    fn close_tray_menu(&mut self) {
+        self.tray_menu_open = false;
+        self.tray_menu_focused_once = false;
+    }
+
     fn handle_tray_events(&mut self, ctx: &egui::Context) {
-        if self.tray_signal.open_settings.swap(false, Ordering::SeqCst) {
-            self.open_settings(ctx);
+        if self.tray_signal.open_menu.swap(false, Ordering::SeqCst) {
+            self.open_tray_menu(ctx);
         }
-        if self.tray_signal.quit.swap(false, Ordering::SeqCst) {
-            self.save_current_position_now(ctx.pixels_per_point());
-            ctx.send_viewport_cmd(ViewportCommand::Close);
+        if self.tray_signal.focus_widget.swap(false, Ordering::SeqCst) {
+            self.pending_focus_search = true;
+            win_util::bring_to_front(self.ensure_hwnd());
+            ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Focus);
+            ctx.request_repaint();
+        }
+        if self.tray_signal.open_settings.swap(false, Ordering::SeqCst) {
+            self.close_tray_menu();
+            self.open_settings(ctx);
         }
     }
 
     fn sync_window_geometry(&mut self, ctx: &egui::Context) {
         let ppp = ctx.pixels_per_point();
-        if (ppp - self.last_applied_ppp).abs() > 0.01 {
-            self.last_applied_ppp = ppp;
-            self.region_applied = false;
-        }
-
         let hwnd = self.ensure_hwnd();
         if hwnd == 0 {
             return;
@@ -1386,10 +2204,9 @@ impl SearchifyApp {
         let w_px = (self.settings.width * ppp).round() as i32;
         let h_px = (self.settings.height * ppp).round() as i32;
 
-        if !self.region_applied {
-            let r_px = (self.settings.corner_radius * ppp).round() as i32;
-            win_util::apply_rounded_region(hwnd, w_px, h_px, r_px);
-            self.region_applied = true;
+        if !self.applied_dwm_widget {
+            win_util::configure_dwm_widget(hwnd);
+            self.applied_dwm_widget = true;
         }
 
         let want_tool = !self.settings.show_in_taskbar;
@@ -1471,30 +2288,19 @@ impl SearchifyApp {
         }
     }
 
-    fn apply_settings_changes(
-        &mut self,
-        parent_ctx: &egui::Context,
-        resize_changed: bool,
-        layer_changed: bool,
-    ) {
+    fn apply_settings_changes(&mut self, resize_changed: bool, layer_changed: bool) {
         save_settings(&self.settings);
         if resize_changed {
-            parent_ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(
-                self.settings.width,
-                self.settings.height,
-            )));
-            self.region_applied = false;
+            self.pending_widget_resize = true;
         }
         if layer_changed {
-            let layer = self.settings.window_layer;
-            parent_ctx.send_viewport_cmd(ViewportCommand::WindowLevel(layer.egui_level()));
-            win_util::apply_layer(self.widget_hwnd, layer);
+            self.pending_widget_layer = true;
         }
-        parent_ctx.request_repaint();
     }
 
     fn update_sleep_state(&mut self, ctx: &egui::Context) {
         let active = self.settings_visible
+            || self.tray_menu_open
             || ctx.input(|i| {
                 i.focused
                     || i.pointer.any_down()
@@ -1519,121 +2325,809 @@ impl SearchifyApp {
 
 impl eframe::App for SearchifyApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        if self.settings.opacity >= 255 {
-            let (bg, _, _, _) = self.settings.colors();
-            [
-                bg.r() as f32 / 255.0,
-                bg.g() as f32 / 255.0,
-                bg.b() as f32 / 255.0,
-                1.0,
-            ]
-        } else {
-            egui::Rgba::TRANSPARENT.to_array()
-        }
+        egui::Rgba::TRANSPARENT.to_array()
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.tray_signal.bind_context(ctx);
+        self.update_state.bind_context(ctx);
         self.handle_tray_events(ctx);
         self.sync_window_geometry(ctx);
         self.update_sleep_state(ctx);
+
+        if let Some((_ver, tmp_path)) = self.update_state.take_ready_to_apply() {
+            self.save_current_position_now(ctx.pixels_per_point());
+            match updater::launch_apply_script(&tmp_path) {
+                Ok(()) => ctx.send_viewport_cmd(ViewportCommand::Close),
+                Err(e) => self.update_state.set_phase(updater::UpdatePhase::Error(e)),
+            }
+        }
 
         if ctx.input(|i| i.viewport().close_requested()) {
             self.save_current_position_now(ctx.pixels_per_point());
         }
 
-        let (bg, text_col, hint_col, border_col) = self.settings.colors();
-        let border_stroke = if self.settings.show_border && self.settings.border_width > 0.0 {
-            Stroke::new(self.settings.border_width, border_col)
+        let now = Instant::now();
+        let dt = now.duration_since(self.last_frame_time).as_secs_f32().clamp(0.001, 0.05);
+        self.last_frame_time = now;
+
+        let effective_style = if self.settings.animations_enabled {
+            self.settings.anim_style
         } else {
-            Stroke::NONE
+            AnimStyle::None
+        };
+        let speed = self.settings.anim_speed;
+
+        let hovered = ctx.input(|i| i.pointer.hover_pos().is_some());
+        let focused = ctx.input(|i| i.focused);
+
+        let mut anim_active = false;
+        anim_active |= self
+            .hover_spring
+            .step(if hovered { 1.0 } else { 0.0 }, dt, effective_style, speed);
+        anim_active |= self
+            .focus_spring
+            .step(if focused { 1.0 } else { 0.0 }, dt, effective_style, speed);
+        anim_active |= self.submit_spring.step(0.0, dt, effective_style, speed);
+        anim_active |= self.typing_energy.step(0.0, dt, effective_style, speed);
+
+        self.typing_pulses
+            .retain(|(_, t)| now.duration_since(*t).as_secs_f32() < 0.45);
+        if !self.typing_pulses.is_empty() {
+            anim_active = true;
+        }
+
+        let (base_bg, text_col, hint_col, border_col) = self.settings.colors();
+        let accent = Color32::from_rgb(
+            self.settings.accent_color[0],
+            self.settings.accent_color[1],
+            self.settings.accent_color[2],
+        );
+        let typing_col = Color32::from_rgb(
+            self.settings.typing_anim_color[0],
+            self.settings.typing_anim_color[1],
+            self.settings.typing_anim_color[2],
+        );
+
+        let active_factor = self.hover_spring.value.max(self.focus_spring.value).clamp(0.0, 1.0);
+        let idle_mult = if self.is_sleeping {
+            self.settings.idle_opacity_mult
+        } else {
+            1.0_f32 - (1.0_f32 - self.settings.idle_opacity_mult) * (1.0_f32 - active_factor)
+        };
+        let bg = Color32::from_rgba_unmultiplied(
+            base_bg.r(),
+            base_bg.g(),
+            base_bg.b(),
+            ((base_bg.a() as f32) * idle_mult).round().clamp(40.0, 255.0) as u8,
+        );
+
+        let border_w = if self.settings.show_border && self.settings.border_width > 0.0 {
+            self.settings.border_width.clamp(0.5, 3.0)
+        } else {
+            0.0
         };
 
-        let pill_frame = Frame::none()
-            .fill(bg)
-            .rounding(Rounding::same(self.settings.corner_radius))
-            .inner_margin(Margin::symmetric(self.settings.padding_x, 0.0))
-            .stroke(border_stroke);
+        let search_input_id = egui::Id::new("searchify_query_input");
 
         egui::CentralPanel::default()
-            .frame(pill_frame)
+            .frame(Frame::none())
             .show(ctx, |ui| {
-                if !self.settings.locked {
-                    let drag_resp = ui.interact(
-                        ui.max_rect(),
-                        ui.id().with("widget_drag"),
-                        Sense::click_and_drag(),
+                let outer = ui.max_rect();
+                let inset = (border_w * 0.5_f32 + 1.0_f32).max(1.5_f32);
+                let bounce_dy = if self.settings.animations_enabled && self.settings.submit_bounce {
+                    self.submit_spring.value * 2.2_f32
+                } else {
+                    0.0_f32
+                };
+                let pill_rect = outer
+                    .shrink(inset)
+                    .translate(Vec2::new(0.0, bounce_dy * 0.35_f32));
+                let radius = self
+                    .settings
+                    .corner_radius
+                    .min(pill_rect.height() * 0.5_f32)
+                    .max(0.0_f32);
+                let rounding = Rounding::same(radius);
+                let p = ui.painter();
+
+                p.rect_filled(pill_rect, rounding, bg);
+
+                // Subtle top inner glass highlight for depth
+                if bg.a() > 90 {
+                    let hi_rect = Rect::from_min_max(
+                        Pos2::new(pill_rect.left() + radius.max(6.0), pill_rect.top() + 0.8),
+                        Pos2::new(pill_rect.right() - radius.max(6.0), pill_rect.top() + 1.8),
                     );
-                    if drag_resp.drag_started() {
-                        ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+                    if hi_rect.width() > 8.0 {
+                        p.line_segment(
+                            [hi_rect.left_center(), hi_rect.right_center()],
+                            Stroke::new(
+                                1.0_f32,
+                                Color32::from_rgba_unmultiplied(255, 255, 255, 16),
+                            ),
+                        );
                     }
                 }
 
-                let icon_w = if self.settings.show_search_icon {
-                    28.0
+                // Hover & focus glow (inset so DWM never clips it)
+                let glow_t = (if self.settings.focus_glow {
+                    self.focus_spring.value.clamp(0.0, 1.0)
                 } else {
                     0.0
-                };
-                let arrow_w = if self.settings.show_submit_arrow {
-                    28.0
+                })
+                .max(if self.settings.hover_glow {
+                    self.hover_spring.value.clamp(0.0, 1.0) * 0.65_f32
                 } else {
                     0.0
-                };
-                let input_w = (self.settings.width - self.settings.padding_x * 2.0 - icon_w - arrow_w)
-                    .max(80.0);
-                let placeholder = self.settings.active_placeholder();
-
-                ui.horizontal_centered(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(10.0, 0.0);
-
-                    if self.settings.show_search_icon {
-                        let (icon_rect, _) =
-                            ui.allocate_exact_size(Vec2::new(18.0, 18.0), Sense::hover());
-                        draw_search_icon(ui.painter(), icon_rect.center(), 1.0_f32, hint_col);
-                    }
-
-                    let text_edit = egui::TextEdit::singleline(&mut self.query)
-                        .hint_text(
-                            RichText::new(placeholder)
-                                .size(self.settings.font_size)
-                                .color(hint_col),
-                        )
-                        .font(FontId::proportional(self.settings.font_size))
-                        .text_color(text_col)
-                        .frame(false)
-                        .desired_width(input_w);
-
-                    let response = ui.add(text_edit);
-                    if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        self.submit_search();
-                        if self.settings.refocus_after_search {
-                            response.request_focus();
-                        }
-                    }
-
-                    if self.settings.show_submit_arrow {
-                        let (arrow_rect, arrow_resp) =
-                            ui.allocate_exact_size(Vec2::new(18.0, 18.0), Sense::click());
-                        let arrow_col = if arrow_resp.hovered() {
-                            text_col
-                        } else {
-                            hint_col
-                        };
-                        draw_return_arrow(ui.painter(), arrow_rect.center(), arrow_col);
-                        if arrow_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                            self.submit_search();
-                        }
-                    }
                 });
+                if self.settings.animations_enabled && glow_t > 0.01 {
+                    let ga = (glow_t * 95.0_f32).round().clamp(0.0, 140.0) as u8;
+                    p.rect_stroke(
+                        pill_rect.expand(0.5_f32),
+                        Rounding::same(radius + 0.5_f32),
+                        Stroke::new(
+                            1.8_f32,
+                            Color32::from_rgba_unmultiplied(
+                                accent.r(),
+                                accent.g(),
+                                accent.b(),
+                                ga,
+                            ),
+                        ),
+                    );
+                }
+
+                // Typing animations
+                let typing_active =
+                    self.settings.animations_enabled && self.settings.typing_anim_enabled;
+                let energy = self.typing_energy.value.clamp(0.0, 1.0);
+                let glow_int = self.settings.typing_glow_intensity.clamp(0.0, 1.0);
+                let bar_h = self.settings.typing_bar_thickness.clamp(1.0, 5.0);
+
+                if typing_active && (energy > 0.01 || !self.typing_pulses.is_empty()) {
+                    let clipped = p.with_clip_rect(pill_rect);
+                    let show_wave = matches!(
+                        self.settings.typing_anim_style,
+                        TypingAnimStyle::WavePulse | TypingAnimStyle::Combined
+                    );
+                    let show_sparks = matches!(
+                        self.settings.typing_anim_style,
+                        TypingAnimStyle::KeystrokeSpark | TypingAnimStyle::Combined
+                    );
+                    let show_caret = matches!(
+                        self.settings.typing_anim_style,
+                        TypingAnimStyle::SmoothCaret | TypingAnimStyle::Combined
+                    );
+
+                    match self.settings.typing_bar_pos {
+                        TypingBarPos::FullBorder => {
+                            let ga = ((energy * 190.0_f32 * (0.45 + 0.55 * glow_int)) as i32)
+                                .clamp(0, 230) as u8;
+                            if glow_int > 0.02 {
+                                clipped.rect_stroke(
+                                    pill_rect.shrink(bar_h * 0.6_f32),
+                                    Rounding::same((radius - 1.0).max(0.0)),
+                                    Stroke::new(
+                                        bar_h + 3.0_f32 * glow_int,
+                                        Color32::from_rgba_unmultiplied(
+                                            typing_col.r(),
+                                            typing_col.g(),
+                                            typing_col.b(),
+                                            (ga as f32 * 0.35_f32) as u8,
+                                        ),
+                                    ),
+                                );
+                            }
+                            clipped.rect_stroke(
+                                pill_rect.shrink(bar_h * 0.45_f32),
+                                Rounding::same((radius - 0.5).max(0.0)),
+                                Stroke::new(
+                                    bar_h,
+                                    Color32::from_rgba_unmultiplied(
+                                        typing_col.r(),
+                                        typing_col.g(),
+                                        typing_col.b(),
+                                        ga,
+                                    ),
+                                ),
+                            );
+                        }
+                        TypingBarPos::Bottom | TypingBarPos::Top => {
+                            let y = if self.settings.typing_bar_pos == TypingBarPos::Bottom {
+                                pill_rect.bottom() - bar_h * 0.5_f32 - 0.8_f32
+                            } else {
+                                pill_rect.top() + bar_h * 0.5_f32 + 0.8_f32
+                            };
+                            let usable_l = pill_rect.left() + radius.max(10.0);
+                            let usable_r = pill_rect.right() - radius.max(10.0);
+                            let span = (usable_r - usable_l).max(16.0);
+
+                            if show_wave && energy > 0.01 {
+                                let seg_w = span * (0.28 + 0.72 * energy);
+                                let cx = usable_l + span * 0.5_f32;
+                                let seg = Rect::from_center_size(
+                                    Pos2::new(cx, y),
+                                    Vec2::new(seg_w, bar_h),
+                                );
+                                if glow_int > 0.02 {
+                                    clipped.rect_filled(
+                                        seg.expand2(Vec2::new(6.0, 2.5 * glow_int)),
+                                        Rounding::same(bar_h + 2.0),
+                                        Color32::from_rgba_unmultiplied(
+                                            typing_col.r(),
+                                            typing_col.g(),
+                                            typing_col.b(),
+                                            ((energy * 95.0 * glow_int) as i32).clamp(0, 120) as u8,
+                                        ),
+                                    );
+                                }
+                                clipped.rect_filled(
+                                    seg,
+                                    Rounding::same(bar_h),
+                                    Color32::from_rgba_unmultiplied(
+                                        typing_col.r(),
+                                        typing_col.g(),
+                                        typing_col.b(),
+                                        ((energy * 225.0) as i32).clamp(0, 255) as u8,
+                                    ),
+                                );
+                            }
+
+                            if show_caret && energy > 0.01 {
+                                let target_cx = self.caret_x_spring.value.clamp(usable_l, usable_r);
+                                let seg = Rect::from_center_size(
+                                    Pos2::new(target_cx, y),
+                                    Vec2::new(28.0 + 18.0 * energy, bar_h + 0.6),
+                                );
+                                clipped.rect_filled(
+                                    seg,
+                                    Rounding::same(bar_h),
+                                    Color32::from_rgba_unmultiplied(
+                                        typing_col.r(),
+                                        typing_col.g(),
+                                        typing_col.b(),
+                                        ((energy * 245.0) as i32).clamp(0, 255) as u8,
+                                    ),
+                                );
+                            }
+                        }
+                    }
+
+                    if show_sparks {
+                        for &(px, started) in &self.typing_pulses {
+                            let age = now.duration_since(started).as_secs_f32() / 0.45_f32;
+                            if (0.0..1.0).contains(&age) {
+                                let ease = 1.0_f32 - (1.0_f32 - age).powi(3);
+                                let alpha = ((1.0_f32 - ease) * 185.0_f32 * (0.4 + 0.6 * glow_int))
+                                    as u8;
+                                let sy = match self.settings.typing_bar_pos {
+                                    TypingBarPos::Top => pill_rect.top() + bar_h + 2.0,
+                                    _ => pill_rect.bottom() - bar_h - 2.0,
+                                };
+                                clipped.circle_filled(
+                                    Pos2::new(px.clamp(pill_rect.left() + 8.0, pill_rect.right() - 8.0), sy),
+                                    3.0 + ease * (18.0 + 10.0 * glow_int),
+                                    Color32::from_rgba_unmultiplied(
+                                        typing_col.r(),
+                                        typing_col.g(),
+                                        typing_col.b(),
+                                        alpha / 2,
+                                    ),
+                                );
+                                clipped.circle_stroke(
+                                    Pos2::new(px.clamp(pill_rect.left() + 8.0, pill_rect.right() - 8.0), sy),
+                                    2.0 + ease * (22.0 + 10.0 * glow_int),
+                                    Stroke::new(
+                                        1.4_f32,
+                                        Color32::from_rgba_unmultiplied(
+                                            typing_col.r(),
+                                            typing_col.g(),
+                                            typing_col.b(),
+                                            alpha,
+                                        ),
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                }
+
+                // Crisp inset border stroke (never clipped by HWND)
+                if border_w > 0.0 {
+                    let b_col = if self.settings.animations_enabled && glow_t > 0.02 {
+                        lerp_color(border_col, accent, glow_t * 0.55_f32)
+                    } else {
+                        border_col
+                    };
+                    p.rect_stroke(pill_rect, rounding, Stroke::new(border_w, b_col));
+                }
+
+                // Content layout inside the pill
+                let pad_x = self.settings.padding_x.clamp(8.0, 28.0);
+                let content_rect = pill_rect.shrink2(Vec2::new(pad_x, 0.0));
+                let has_text = !self.query.is_empty();
+                let icon_w = if self.settings.show_search_icon { 26.0 } else { 0.0 };
+                let clear_w = if self.settings.show_clear_button && has_text { 22.0 } else { 0.0 };
+                let hint_w = if self.settings.show_enter_hint && has_text { 42.0 } else { 0.0 };
+                let arrow_w = if self.settings.show_submit_arrow { 24.0 } else { 0.0 };
+                let input_w = (content_rect.width() - icon_w - clear_w - hint_w - arrow_w - 8.0)
+                    .max(60.0);
+
+                let icon_col = if self.settings.tint_icons_accent {
+                    accent
+                } else {
+                    hint_col
+                };
+                let icon_scale = if self.settings.animations_enabled && self.settings.icon_animations {
+                    1.0_f32 + self.hover_spring.value * 0.06_f32 + self.submit_spring.value * 0.14_f32
+                } else {
+                    1.0_f32
+                };
+
+                let mut clicked_control = false;
+                let mut text_rect_opt: Option<Rect> = None;
+                let placeholder = self.settings.active_placeholder();
+                let font_id = self.settings.font_choice.font_id(self.settings.font_size);
+
+                ui.allocate_new_ui(
+                    egui::UiBuilder::new().max_rect(content_rect),
+                    |ui| {
+                        ui.horizontal_centered(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
+
+                            if self.settings.show_search_icon {
+                                let (icon_rect, _) =
+                                    ui.allocate_exact_size(Vec2::new(18.0, 18.0), Sense::hover());
+                                draw_search_icon(
+                                    ui.painter(),
+                                    icon_rect.center(),
+                                    icon_scale,
+                                    icon_col,
+                                );
+                            }
+
+                            let mut text_edit = egui::TextEdit::singleline(&mut self.query)
+                                .id(search_input_id)
+                                .hint_text(
+                                    RichText::new(placeholder)
+                                        .font(font_id.clone())
+                                        .color(hint_col),
+                                )
+                                .font(font_id)
+                                .text_color(text_col)
+                                .frame(false)
+                                .desired_width(input_w);
+                            if self.settings.text_align == TextAlign::Center {
+                                text_edit = text_edit.horizontal_align(Align::Center);
+                            }
+
+                            let response = ui.add(text_edit);
+                            text_rect_opt = Some(response.rect);
+
+                            if self.pending_focus_search {
+                                response.request_focus();
+                                self.pending_focus_search = false;
+                            }
+
+                            if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                            {
+                                self.submit_search();
+                                if self.settings.animations_enabled && self.settings.submit_bounce {
+                                    self.submit_spring.vel = 8.5_f32;
+                                    self.submit_spring.value = 0.65_f32;
+                                }
+                                if self.settings.refocus_after_search {
+                                    response.request_focus();
+                                }
+                            }
+
+                            if self.settings.show_clear_button && !self.query.is_empty() {
+                                let (cr, c_resp) =
+                                    ui.allocate_exact_size(Vec2::new(18.0, 18.0), Sense::click());
+                                if c_resp.hovered() {
+                                    ui.painter().circle_filled(
+                                        cr.center(),
+                                        8.5,
+                                        Color32::from_rgba_unmultiplied(128, 128, 136, 48),
+                                    );
+                                }
+                                draw_clear_icon(
+                                    ui.painter(),
+                                    cr.center(),
+                                    if c_resp.hovered() { text_col } else { hint_col },
+                                );
+                                if c_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                                    self.query.clear();
+                                    self.last_query_len = 0;
+                                    clicked_control = true;
+                                    response.request_focus();
+                                }
+                            }
+
+                            if self.settings.show_enter_hint && !self.query.is_empty() {
+                                Frame::none()
+                                    .fill(Color32::from_rgba_unmultiplied(
+                                        hint_col.r(),
+                                        hint_col.g(),
+                                        hint_col.b(),
+                                        28,
+                                    ))
+                                    .rounding(Rounding::same(4.5))
+                                    .inner_margin(Margin::symmetric(5.0, 2.0))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new("Enter")
+                                                .size(10.0)
+                                                .color(hint_col),
+                                        );
+                                    });
+                            }
+
+                            if self.settings.show_submit_arrow {
+                                let (arrow_rect, arrow_resp) =
+                                    ui.allocate_exact_size(Vec2::new(18.0, 18.0), Sense::click());
+                                let arrow_col = if arrow_resp.hovered() {
+                                    if self.settings.tint_icons_accent {
+                                        accent
+                                    } else {
+                                        text_col
+                                    }
+                                } else {
+                                    icon_col
+                                };
+                                let dx = if self.settings.animations_enabled
+                                    && self.settings.icon_animations
+                                    && arrow_resp.hovered()
+                                {
+                                    1.8_f32
+                                } else {
+                                    0.0_f32
+                                };
+                                draw_return_arrow(
+                                    ui.painter(),
+                                    arrow_rect.center() + Vec2::new(dx, 0.0),
+                                    arrow_col,
+                                );
+                                if arrow_resp
+                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                    .clicked()
+                                {
+                                    clicked_control = true;
+                                    self.submit_search();
+                                    if self.settings.animations_enabled && self.settings.submit_bounce
+                                    {
+                                        self.submit_spring.vel = 8.5_f32;
+                                        self.submit_spring.value = 0.65_f32;
+                                    }
+                                }
+                            }
+                        });
+                    },
+                );
+
+                // Track typing pulses & caret position
+                let cur_len = self.query.chars().count();
+                if cur_len != self.last_query_len {
+                    self.last_query_len = cur_len;
+                    let approx_x = if let Some(tr) = text_rect_opt {
+                        let est = (cur_len as f32) * (self.settings.font_size * 0.54_f32);
+                        if self.settings.text_align == TextAlign::Center {
+                            (tr.center().x + est * 0.5_f32).clamp(tr.left() + 8.0, tr.right() - 8.0)
+                        } else {
+                            (tr.left() + est).clamp(tr.left() + 8.0, tr.right() - 8.0)
+                        }
+                    } else {
+                        pill_rect.center().x
+                    };
+                    if self.settings.animations_enabled && self.settings.typing_anim_enabled {
+                        self.typing_energy.value = 1.0_f32;
+                        self.typing_energy.vel = 2.0_f32;
+                        if self.caret_x_spring.value <= 1.0 {
+                            self.caret_x_spring.value = approx_x;
+                            self.caret_x_spring.vel = 0.0;
+                        } else {
+                            self.caret_x_spring
+                                .step(approx_x, dt, effective_style, speed);
+                        }
+                        self.typing_pulses.push((approx_x, now));
+                        if self.typing_pulses.len() > 8 {
+                            self.typing_pulses.remove(0);
+                        }
+                        anim_active = true;
+                    }
+                } else if let Some(tr) = text_rect_opt {
+                    let est = (cur_len as f32) * (self.settings.font_size * 0.54_f32);
+                    let target_x = if self.settings.text_align == TextAlign::Center {
+                        (tr.center().x + est * 0.5_f32).clamp(tr.left() + 8.0, tr.right() - 8.0)
+                    } else {
+                        (tr.left() + est).clamp(tr.left() + 8.0, tr.right() - 8.0)
+                    };
+                    anim_active |=
+                        self.caret_x_spring
+                            .step(target_x, dt, effective_style, speed);
+                }
+
+                // Threshold-based drag vs click (fixes Win/top-edge tap glitch!)
+                if !clicked_control {
+                    let (pressed, down, released, pos) = ctx.input(|i| {
+                        (
+                            i.pointer.primary_pressed(),
+                            i.pointer.primary_down(),
+                            i.pointer.primary_released(),
+                            i.pointer.interact_pos(),
+                        )
+                    });
+                    if pressed {
+                        if let Some(pt) = pos {
+                            if outer.contains(pt) {
+                                self.press_origin = Some(pt);
+                                self.is_dragging_widget = false;
+                            }
+                        }
+                    }
+                    if down && !self.settings.locked {
+                        if let (Some(orig), Some(cur)) = (self.press_origin, pos) {
+                            if !self.is_dragging_widget && orig.distance(cur) > 5.0 {
+                                self.is_dragging_widget = true;
+                                ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+                            }
+                        }
+                    }
+                    if released {
+                        if !self.is_dragging_widget {
+                            if let (Some(orig), Some(cur)) = (self.press_origin, pos) {
+                                if outer.contains(cur) && orig.distance(cur) <= 5.0 {
+                                    ctx.memory_mut(|m| m.request_focus(search_input_id));
+                                }
+                            }
+                        }
+                        self.press_origin = None;
+                        self.is_dragging_widget = false;
+                    }
+                }
             });
 
+        // Custom dark tray right-click menu popup
+        if self.tray_menu_open {
+            let menu_id = ViewportId::from_hash_of("searchify_tray_menu");
+            let menu_builder = ViewportBuilder::default()
+                .with_title(TRAY_MENU_TITLE)
+                .with_position([self.tray_menu_pos.0, self.tray_menu_pos.1])
+                .with_inner_size([192.0, 132.0])
+                .with_decorations(false)
+                .with_transparent(true)
+                .with_resizable(false)
+                .with_taskbar(false)
+                .with_always_on_top()
+                .with_window_level(WindowLevel::AlwaysOnTop);
+
+            ctx.show_viewport_immediate(menu_id, menu_builder, |mctx, _class| {
+                let elapsed = self.tray_menu_opened_at.elapsed();
+                if elapsed < Duration::from_millis(80) && !self.tray_menu_focused_once {
+                    let hwnd = win_util::find_hwnd_by_title(TRAY_MENU_TITLE);
+                    if hwnd != 0 {
+                        win_util::bring_to_front(hwnd);
+                    }
+                    mctx.send_viewport_cmd(ViewportCommand::Focus);
+                    self.tray_menu_focused_once = true;
+                }
+
+                let m_focused = mctx.input(|i| i.focused);
+                let esc = mctx.input(|i| i.key_pressed(egui::Key::Escape));
+                if esc || (self.tray_menu_focused_once && !m_focused && elapsed > Duration::from_millis(180)) {
+                    self.close_tray_menu();
+                    return;
+                }
+
+                let mut open_settings_clicked = false;
+                let mut lock_clicked = false;
+                let mut quit_clicked = false;
+
+                egui::CentralPanel::default()
+                    .frame(Frame::none())
+                    .show(mctx, |ui| {
+                        let r = ui.max_rect().shrink(2.0);
+                        ui.painter().rect(
+                            r,
+                            Rounding::same(10.0),
+                            Color32::from_rgb(30, 30, 32),
+                            Stroke::new(1.0_f32, Color32::from_rgb(64, 64, 70)),
+                        );
+
+                        ui.allocate_new_ui(
+                            egui::UiBuilder::new().max_rect(r.shrink(6.0)),
+                            |ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
+
+                                // Header
+                                ui.horizontal(|ui| {
+                                    ui.add_space(6.0);
+                                    ui.label(
+                                        RichText::new(APP_NAME)
+                                            .size(11.5)
+                                            .strong()
+                                            .color(TEXT_MUTED),
+                                    );
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        ui.add_space(6.0);
+                                        ui.label(
+                                            RichText::new(APP_VERSION_LABEL)
+                                                .size(11.0)
+                                                .color(Color32::from_rgb(112, 112, 120)),
+                                        );
+                                    });
+                                });
+
+                                let (div1, _) = ui.allocate_exact_size(
+                                    Vec2::new(ui.available_width(), 5.0),
+                                    Sense::hover(),
+                                );
+                                ui.painter().line_segment(
+                                    [
+                                        Pos2::new(div1.left() + 4.0, div1.center().y),
+                                        Pos2::new(div1.right() - 4.0, div1.center().y),
+                                    ],
+                                    Stroke::new(1.0_f32, DIVIDER_COL),
+                                );
+
+                                // Lock Position toggle
+                                let lock_label = if self.settings.locked {
+                                    "Unlock Position"
+                                } else {
+                                    "Lock Position"
+                                };
+                                let (lr, l_resp) = ui.allocate_exact_size(
+                                    Vec2::new(ui.available_width(), 28.0),
+                                    Sense::click(),
+                                );
+                                if l_resp.hovered() {
+                                    ui.painter().rect_filled(
+                                        lr,
+                                        Rounding::same(6.0),
+                                        Color32::from_rgba_unmultiplied(255, 255, 255, 18),
+                                    );
+                                }
+                                draw_lock_icon(
+                                    ui.painter(),
+                                    Pos2::new(lr.left() + 14.0, lr.center().y),
+                                    self.settings.locked,
+                                    if self.settings.locked {
+                                        ACCENT_BLUE
+                                    } else {
+                                        TEXT_MUTED
+                                    },
+                                );
+                                ui.painter().text(
+                                    Pos2::new(lr.left() + 30.0, lr.center().y),
+                                    Align2::LEFT_CENTER,
+                                    lock_label,
+                                    FontId::proportional(13.0),
+                                    TEXT_PRIMARY,
+                                );
+                                if self.settings.locked {
+                                    ui.painter().circle_filled(
+                                        Pos2::new(lr.right() - 10.0, lr.center().y),
+                                        3.2,
+                                        ACCENT_BLUE,
+                                    );
+                                }
+                                if l_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                                    lock_clicked = true;
+                                }
+
+                                // Settings (directly above Quit)
+                                let (sr, s_resp) = ui.allocate_exact_size(
+                                    Vec2::new(ui.available_width(), 28.0),
+                                    Sense::click(),
+                                );
+                                if s_resp.hovered() {
+                                    ui.painter().rect_filled(
+                                        sr,
+                                        Rounding::same(6.0),
+                                        ACCENT_BLUE,
+                                    );
+                                }
+                                draw_gear_icon(
+                                    ui.painter(),
+                                    Pos2::new(sr.left() + 14.0, sr.center().y),
+                                    if s_resp.hovered() {
+                                        Color32::WHITE
+                                    } else {
+                                        TEXT_MUTED
+                                    },
+                                );
+                                ui.painter().text(
+                                    Pos2::new(sr.left() + 30.0, sr.center().y),
+                                    Align2::LEFT_CENTER,
+                                    "Settings",
+                                    FontId::proportional(13.0),
+                                    if s_resp.hovered() {
+                                        Color32::WHITE
+                                    } else {
+                                        TEXT_PRIMARY
+                                    },
+                                );
+                                if s_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                                    open_settings_clicked = true;
+                                }
+
+                                let (div2, _) = ui.allocate_exact_size(
+                                    Vec2::new(ui.available_width(), 5.0),
+                                    Sense::hover(),
+                                );
+                                ui.painter().line_segment(
+                                    [
+                                        Pos2::new(div2.left() + 4.0, div2.center().y),
+                                        Pos2::new(div2.right() - 4.0, div2.center().y),
+                                    ],
+                                    Stroke::new(1.0_f32, DIVIDER_COL),
+                                );
+
+                                // Quit (bottom)
+                                let (qr, q_resp) = ui.allocate_exact_size(
+                                    Vec2::new(ui.available_width(), 28.0),
+                                    Sense::click(),
+                                );
+                                if q_resp.hovered() {
+                                    ui.painter().rect_filled(
+                                        qr,
+                                        Rounding::same(6.0),
+                                        Color32::from_rgba_unmultiplied(232, 64, 64, 48),
+                                    );
+                                }
+                                let q_col = if q_resp.hovered() {
+                                    Color32::from_rgb(255, 118, 118)
+                                } else {
+                                    TEXT_MUTED
+                                };
+                                draw_quit_icon(
+                                    ui.painter(),
+                                    Pos2::new(qr.left() + 14.0, qr.center().y),
+                                    q_col,
+                                );
+                                ui.painter().text(
+                                    Pos2::new(qr.left() + 30.0, qr.center().y),
+                                    Align2::LEFT_CENTER,
+                                    "Quit",
+                                    FontId::proportional(13.0),
+                                    if q_resp.hovered() {
+                                        Color32::from_rgb(255, 145, 145)
+                                    } else {
+                                        TEXT_PRIMARY
+                                    },
+                                );
+                                if q_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                                    quit_clicked = true;
+                                }
+                            },
+                        );
+                    });
+
+                if lock_clicked {
+                    self.settings.locked = !self.settings.locked;
+                    self.save_current_position_now(ctx.pixels_per_point());
+                    self.close_tray_menu();
+                } else if open_settings_clicked {
+                    self.close_tray_menu();
+                    self.open_settings(ctx);
+                } else if quit_clicked {
+                    self.close_tray_menu();
+                    self.save_current_position_now(ctx.pixels_per_point());
+                    ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
+                }
+            });
+        }
+
+        // Settings window (never calls InnerSize on root viewport inside this closure!)
+        let mut preview_anim_active = false;
         if self.settings_alive {
-            let parent_ctx = ctx.clone();
+            let ppp = ctx.pixels_per_point();
             let viewport_id = ViewportId::from_hash_of("searchify_settings_window");
             let builder = ViewportBuilder::default()
                 .with_title(SETTINGS_TITLE)
-                .with_inner_size([860.0, 560.0])
-                .with_min_inner_size([720.0, 460.0])
+                .with_inner_size([860.0, 580.0])
+                .with_min_inner_size([440.0, 380.0])
                 .with_decorations(false)
                 .with_transparent(false)
                 .with_resizable(true)
@@ -1664,81 +3158,102 @@ impl eframe::App for SearchifyApp {
                     return;
                 }
 
+                let win_w = sctx.screen_rect().width();
+                let narrow = win_w < 680.0;
+                if narrow != self.last_win_narrow {
+                    self.sidebar_expanded = !narrow;
+                    self.last_win_narrow = narrow;
+                }
+                let very_narrow = win_w < 460.0;
+                let show_sidebar = self.sidebar_expanded || !very_narrow;
+                let compact_sidebar = !self.sidebar_expanded && !very_narrow;
+
                 let mut changed = false;
                 let mut resize_changed = false;
                 let mut layer_changed = false;
                 let mut close_clicked = false;
-                let ppp = parent_ctx.pixels_per_point();
 
-                egui::SidePanel::left("settings_sidebar")
-                    .resizable(false)
-                    .exact_width(214.0)
-                    .frame(
-                        Frame::none()
-                            .fill(SIDEBAR_BG)
-                            .inner_margin(Margin {
-                                left: 12.0,
-                                right: 12.0,
-                                top: 14.0,
-                                bottom: 14.0,
-                            })
-                            .stroke(Stroke::NONE),
-                    )
-                    .show(sctx, |ui| {
-                        let r = ui.max_rect();
-                        ui.painter().line_segment(
-                            [
-                                Pos2::new(r.right() + 12.0, r.top() - 14.0),
-                                Pos2::new(r.right() + 12.0, r.bottom() + 14.0),
-                            ],
-                            Stroke::new(1.0_f32, DIVIDER_COL),
-                        );
+                if show_sidebar {
+                    let sidebar_w = if compact_sidebar { 54.0 } else { 214.0 };
+                    let pad_x = if compact_sidebar { 8.0 } else { 12.0 };
+                    egui::SidePanel::left("settings_sidebar")
+                        .resizable(false)
+                        .exact_width(sidebar_w)
+                        .frame(
+                            Frame::none()
+                                .fill(SIDEBAR_BG)
+                                .inner_margin(Margin {
+                                    left: pad_x,
+                                    right: pad_x,
+                                    top: 14.0,
+                                    bottom: 14.0,
+                                })
+                                .stroke(Stroke::NONE),
+                        )
+                        .show(sctx, |ui| {
+                            let r = ui.max_rect();
+                            ui.painter().line_segment(
+                                [
+                                    Pos2::new(r.right() + pad_x, r.top() - 14.0),
+                                    Pos2::new(r.right() + pad_x, r.bottom() + 14.0),
+                                ],
+                                Stroke::new(1.0_f32, DIVIDER_COL),
+                            );
 
-                        Frame::none()
-                            .fill(INPUT_BG)
-                            .rounding(Rounding::same(8.0))
-                            .stroke(Stroke::new(1.0_f32, INPUT_BORDER))
-                            .inner_margin(Margin::symmetric(9.0, 6.0))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing = Vec2::new(7.0, 0.0);
-                                    let (ic, _) = ui.allocate_exact_size(
-                                        Vec2::new(14.0, 14.0),
-                                        Sense::hover(),
-                                    );
-                                    draw_search_icon(
-                                        ui.painter(),
-                                        ic.center(),
-                                        0.76_f32,
-                                        TEXT_MUTED,
-                                    );
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut self.settings_search)
-                                            .hint_text(
-                                                RichText::new("Search")
-                                                    .size(13.0)
-                                                    .color(TEXT_MUTED),
-                                            )
-                                            .font(FontId::proportional(13.0))
-                                            .text_color(TEXT_PRIMARY)
-                                            .frame(false)
-                                            .desired_width(142.0),
-                                    );
-                                });
-                            });
-
-                        ui.add_space(12.0);
-
-                        for tab in SettingsTab::ALL {
-                            let selected =
-                                self.active_tab == tab && self.settings_search.trim().is_empty();
-                            if sidebar_tab_item(ui, tab, selected).clicked() {
-                                self.settings_search.clear();
-                                self.navigate_to_tab(tab);
+                            if !compact_sidebar {
+                                Frame::none()
+                                    .fill(INPUT_BG)
+                                    .rounding(Rounding::same(8.0))
+                                    .stroke(Stroke::new(1.0_f32, INPUT_BORDER))
+                                    .inner_margin(Margin::symmetric(9.0, 6.0))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing = Vec2::new(7.0, 0.0);
+                                            let (ic, _) = ui.allocate_exact_size(
+                                                Vec2::new(14.0, 14.0),
+                                                Sense::hover(),
+                                            );
+                                            draw_search_icon(
+                                                ui.painter(),
+                                                ic.center(),
+                                                0.76_f32,
+                                                TEXT_MUTED,
+                                            );
+                                            ui.add(
+                                                egui::TextEdit::singleline(
+                                                    &mut self.settings_search,
+                                                )
+                                                .hint_text(
+                                                    RichText::new("Search")
+                                                        .size(13.0)
+                                                        .color(TEXT_MUTED),
+                                                )
+                                                .font(FontId::proportional(13.0))
+                                                .text_color(TEXT_PRIMARY)
+                                                .frame(false)
+                                                .desired_width(142.0),
+                                            );
+                                        });
+                                    });
+                                ui.add_space(12.0);
+                            } else {
+                                ui.add_space(4.0);
                             }
-                            ui.add_space(3.0);
-                        }
-                    });
+
+                            for tab in SettingsTab::ALL {
+                                let selected =
+                                    self.active_tab == tab && self.settings_search.trim().is_empty();
+                                if sidebar_tab_item(ui, tab, selected, compact_sidebar).clicked() {
+                                    self.settings_search.clear();
+                                    self.navigate_to_tab(tab);
+                                    if very_narrow {
+                                        self.sidebar_expanded = false;
+                                    }
+                                }
+                                ui.add_space(3.0);
+                            }
+                        });
+                }
 
                 egui::TopBottomPanel::top("settings_topbar")
                     .resizable(false)
@@ -1747,7 +3262,7 @@ impl eframe::App for SearchifyApp {
                         Frame::none()
                             .fill(CONTENT_BG)
                             .inner_margin(Margin {
-                                left: 16.0,
+                                left: 12.0,
                                 right: 8.0,
                                 top: 6.0,
                                 bottom: 6.0,
@@ -1758,6 +3273,10 @@ impl eframe::App for SearchifyApp {
                         let is_max = sctx.input(|i| i.viewport().maximized).unwrap_or(false);
                         ui.horizontal_centered(|ui| {
                             ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
+
+                            if sidebar_toggle_button(ui, self.sidebar_expanded).clicked() {
+                                self.sidebar_expanded = !self.sidebar_expanded;
+                            }
 
                             let can_back = self.history_idx > 0;
                             if nav_arrow_button(ui, true, can_back) && can_back {
@@ -1782,7 +3301,7 @@ impl eframe::App for SearchifyApp {
                                     .color(TEXT_PRIMARY),
                             );
 
-                            let avail = (ui.available_width() - 122.0).max(20.0);
+                            let avail = (ui.available_width() - 122.0).max(16.0);
                             let (_, drag_resp) = ui.allocate_exact_size(
                                 Vec2::new(avail, 34.0),
                                 Sense::click_and_drag(),
@@ -1806,13 +3325,14 @@ impl eframe::App for SearchifyApp {
                         });
                     });
 
+                let content_pad = if win_w < 540.0 { 14.0 } else { 28.0 };
                 egui::CentralPanel::default()
                     .frame(
                         Frame::none()
                             .fill(CONTENT_BG)
                             .inner_margin(Margin {
-                                left: 28.0,
-                                right: 28.0,
+                                left: content_pad,
+                                right: content_pad,
                                 top: 6.0,
                                 bottom: 24.0,
                             })
@@ -1829,8 +3349,9 @@ impl eframe::App for SearchifyApp {
                         ScrollArea::vertical()
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
+                                let max_w = ui.available_width().min(560.0);
                                 ui.vertical_centered(|ui| {
-                                    ui.set_max_width(540.0);
+                                    ui.set_max_width(max_w);
                                     ui.with_layout(Layout::top_down(Align::LEFT), |ui| {
                                         let query = self.settings_search.trim().to_lowercase();
                                         if !query.is_empty() {
@@ -1849,6 +3370,14 @@ impl eframe::App for SearchifyApp {
                                                         &mut changed,
                                                         &mut resize_changed,
                                                     );
+                                                }
+                                                SettingsTab::Animations => {
+                                                    preview_anim_active =
+                                                        self.render_animations_tab(
+                                                            ui,
+                                                            dt,
+                                                            &mut changed,
+                                                        );
                                                 }
                                                 SettingsTab::Position => {
                                                     self.render_position_tab(
@@ -1876,28 +3405,59 @@ impl eframe::App for SearchifyApp {
                     });
 
                 if changed || resize_changed || layer_changed {
-                    self.apply_settings_changes(&parent_ctx, resize_changed, layer_changed);
+                    self.apply_settings_changes(resize_changed, layer_changed);
                 }
 
                 if close_clicked {
                     sctx.send_viewport_cmd(ViewportCommand::Visible(false));
                     self.close_settings();
                 }
+
+                if preview_anim_active {
+                    sctx.request_repaint();
+                }
             });
         }
 
-        let sleep_ms = if self.settings_visible {
-            300
-        } else if self.is_sleeping {
-            if self.settings.keep_visible_win_d {
-                550
-            } else {
-                1200
-            }
+        // Apply queued widget resize/layer strictly on ROOT viewport (fixes Bug #4!)
+        if self.pending_widget_resize {
+            self.pending_widget_resize = false;
+            let ppp = ctx.pixels_per_point();
+            let hwnd = self.ensure_hwnd();
+            let w_px = (self.settings.width * ppp).round() as i32;
+            let h_px = (self.settings.height * ppp).round() as i32;
+            win_util::apply_size(hwnd, w_px, h_px);
+            ctx.send_viewport_cmd_to(
+                ViewportId::ROOT,
+                ViewportCommand::InnerSize(Vec2::new(self.settings.width, self.settings.height)),
+            );
+        }
+        if self.pending_widget_layer {
+            self.pending_widget_layer = false;
+            let hwnd = self.ensure_hwnd();
+            win_util::apply_layer(hwnd, self.settings.window_layer);
+            ctx.send_viewport_cmd_to(
+                ViewportId::ROOT,
+                ViewportCommand::WindowLevel(self.settings.window_layer.egui_level()),
+            );
+        }
+
+        if anim_active || preview_anim_active {
+            ctx.request_repaint();
         } else {
-            250
-        };
-        ctx.request_repaint_after(Duration::from_millis(sleep_ms));
+            let sleep_ms = if self.settings_visible || self.tray_menu_open {
+                300
+            } else if self.is_sleeping {
+                if self.settings.keep_visible_win_d {
+                    550
+                } else {
+                    1200
+                }
+            } else {
+                250
+            };
+            ctx.request_repaint_after(Duration::from_millis(sleep_ms));
+        }
     }
 }
 
@@ -1909,12 +3469,12 @@ impl SearchifyApp {
             ("Open Searchify at login", "Startup and quitting", SettingsTab::General),
             (
                 "Fast startup (skip Windows delay)",
-                "Disables Explorer 10s delay & uses Priority 4 task",
+                "Uses HKCU Run key & disables Explorer startup delay",
                 SettingsTab::General,
             ),
             (
                 "Launch before other apps (needs administrator access)",
-                "HighestAvailable Priority 2 logon task",
+                "Uses HKLM Run key so Windows launches it before user apps",
                 SettingsTab::General,
             ),
             (
@@ -1929,6 +3489,11 @@ impl SearchifyApp {
             ),
             ("Clear search after searching", "Behavior checkbox", SettingsTab::General),
             ("Open typed URLs directly", "Navigate straight to websites", SettingsTab::General),
+            (
+                "Auto-update from GitHub Releases",
+                "Check, download, and install new versions automatically",
+                SettingsTab::General,
+            ),
             (
                 "Search Engine",
                 "DuckDuckGo, No AI, Google, Brave, Startpage, Custom",
@@ -1945,11 +3510,30 @@ impl SearchifyApp {
                 "Dark Charcoal, OLED, Frosted Slate, Light, Custom RGB",
                 SettingsTab::Appearance,
             ),
+            ("Accent color & icon tint", "Customize glow, focus, and icon color", SettingsTab::Appearance),
+            ("Font style & text alignment", "Clean Sans or Monospace, Left or Center", SettingsTab::Appearance),
+            ("Clear button & Enter hint", "Show × clear button or Enter badge while typing", SettingsTab::Appearance),
+            ("Idle opacity fade", "Softly dim the bar when not in use", SettingsTab::Appearance),
             ("Opacity / transparency", "Adjust widget background opacity", SettingsTab::Appearance),
             ("Corner radius / pill shape", "Roundness of widget corners", SettingsTab::Appearance),
             ("Width & height size", "Resize the search bar", SettingsTab::Appearance),
             ("Font size & padding", "Text size and spacing", SettingsTab::Appearance),
             ("Border & icons", "Show border, search icon, submit arrow", SettingsTab::Appearance),
+            (
+                "Motion & Effects / Animations",
+                "Fluid, bouncy, snappy spring motion and speed",
+                SettingsTab::Animations,
+            ),
+            (
+                "Typing animation & color",
+                "Wave Pulse, Keystroke Spark, Smooth Caret, position, glow",
+                SettingsTab::Animations,
+            ),
+            (
+                "Hover & focus glow / submit bounce",
+                "Interactive glow and bouncy press feedback",
+                SettingsTab::Animations,
+            ),
             (
                 "Stay visible on Win + D",
                 "Pin widget to desktop shell so Show Desktop won't hide it",
@@ -2046,7 +3630,7 @@ impl SearchifyApp {
                 ui,
                 "Fast startup (skip Windows delay)",
                 Some(
-                    "Sets Explorer StartupDelayInMSec=0 and creates a Priority 4 task with zero delay (no admin needed).",
+                    "Sets Explorer StartupDelayInMSec=0 and WaitForIdleState=0 with a direct HKCU Run entry (no admin needed).",
                 ),
                 &mut self.settings.fast_startup,
                 |_| fast_toggled = true,
@@ -2070,7 +3654,7 @@ impl SearchifyApp {
                 ui,
                 "Launch before other apps (needs administrator access)",
                 Some(
-                    "Uses an elevated Priority 2 logon task to start ahead of normal startup apps. Right-click searchify.exe and run as administrator once to apply.",
+                    "Registers Searchify in HKLM\\...\\Run and disables Explorer startup delay system-wide so it launches before user Run apps and scheduled tasks. Run searchify.exe as administrator once to apply.",
                 ),
                 &mut self.settings.admin_startup_priority,
                 |_| admin_toggled = true,
@@ -2100,6 +3684,110 @@ impl SearchifyApp {
                 };
                 ui.add(egui::Label::new(RichText::new(status).size(12.0).color(col)).wrap());
             }
+        });
+
+        ui.add_space(18.0);
+        section_heading(ui, "Updates (GitHub Releases)");
+        settings_card(ui, |ui| {
+            setting_toggle_row(
+                ui,
+                "Check for updates automatically",
+                Some("Checks your GitHub Releases page once in the background when Searchify starts."),
+                &mut self.settings.auto_update,
+                |_| *changed = true,
+            );
+
+            card_divider(ui);
+
+            setting_toggle_row(
+                ui,
+                "Download & install updates automatically",
+                Some("Automatically downloads the new .exe from GitHub, verifies it, and restarts."),
+                &mut self.settings.auto_install_updates,
+                |_| *changed = true,
+            );
+
+            card_divider(ui);
+
+            ui.label(
+                RichText::new("GitHub repository (username/repo or full URL)")
+                    .size(12.5)
+                    .color(TEXT_MUTED),
+            );
+            ui.add_space(2.0);
+            if styled_text_input(
+                ui,
+                &mut self.settings.github_repo,
+                "e.g. yourname/searchify",
+            ) {
+                *changed = true;
+            }
+
+            card_divider(ui);
+
+            let phase = self.update_state.phase();
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    let (msg, col) = match &phase {
+                        updater::UpdatePhase::Idle => {
+                            (format!("Current version: {}", APP_VERSION_LABEL), TEXT_MUTED)
+                        }
+                        updater::UpdatePhase::Checking => {
+                            ("Checking GitHub for updates...".to_string(), ACCENT_BLUE)
+                        }
+                        updater::UpdatePhase::UpToDate => (
+                            format!("You're up to date ({}).", APP_VERSION_LABEL),
+                            Color32::from_rgb(76, 217, 100),
+                        ),
+                        updater::UpdatePhase::Available { version, .. } => {
+                            (format!("Update {} is available.", version), ACCENT_BLUE)
+                        }
+                        updater::UpdatePhase::Downloading { version } => {
+                            (format!("Downloading {}...", version), ACCENT_BLUE)
+                        }
+                        updater::UpdatePhase::ReadyToApply { version, .. } => {
+                            (format!("Installing {} and restarting...", version), ACCENT_BLUE)
+                        }
+                        updater::UpdatePhase::Error(e) => {
+                            (e.clone(), Color32::from_rgb(255, 179, 64))
+                        }
+                    };
+                    ui.add(egui::Label::new(RichText::new(msg).size(12.0).color(col)).wrap());
+                });
+
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| match phase {
+                    updater::UpdatePhase::Available {
+                        version,
+                        download_url,
+                        release_url,
+                    } => {
+                        if !download_url.is_empty() {
+                            if primary_button(ui, "Update & Restart").clicked() {
+                                updater::spawn_download(
+                                    self.update_state.clone(),
+                                    version,
+                                    download_url,
+                                );
+                            }
+                        } else if !release_url.is_empty() && primary_button(ui, "Open Release").clicked() {
+                            let _ = open::that(release_url);
+                        }
+                    }
+                    updater::UpdatePhase::Checking
+                    | updater::UpdatePhase::Downloading { .. }
+                    | updater::UpdatePhase::ReadyToApply { .. } => {}
+                    _ => {
+                        if secondary_button(ui, "Check Now").clicked() {
+                            updater::spawn_check(
+                                self.update_state.clone(),
+                                self.settings.github_repo.clone(),
+                                self.settings.auto_install_updates,
+                                false,
+                            );
+                        }
+                    }
+                });
+            });
         });
 
         ui.add_space(18.0);
@@ -2318,7 +4006,17 @@ impl SearchifyApp {
         section_heading(ui, "Preview");
         settings_card(ui, |ui| {
             let (bg, text_col, hint_col, border_col) = self.settings.colors();
-            let preview_w = self.settings.width.min(480.0);
+            let accent = Color32::from_rgb(
+                self.settings.accent_color[0],
+                self.settings.accent_color[1],
+                self.settings.accent_color[2],
+            );
+            let icon_col = if self.settings.tint_icons_accent {
+                accent
+            } else {
+                hint_col
+            };
+            let preview_w = self.settings.width.min(ui.available_width() - 8.0).min(480.0).max(160.0);
             let preview_h = self.settings.height.min(68.0);
             let stroke = if self.settings.show_border && self.settings.border_width > 0.0 {
                 Stroke::new(self.settings.border_width, border_col)
@@ -2338,33 +4036,41 @@ impl SearchifyApp {
                     stroke,
                 );
 
-                let mut left_x = rect.left() + self.settings.padding_x.min(28.0);
+                let pad = self.settings.padding_x.min(28.0);
+                let mut left_x = rect.left() + pad;
                 if self.settings.show_search_icon {
                     draw_search_icon(
                         p,
                         Pos2::new(left_x + 9.0, rect.center().y),
                         0.95_f32,
-                        hint_col,
+                        icon_col,
                     );
-                    left_x += 28.0;
+                    left_x += 26.0;
                 }
+                let right_edge = rect.right() - pad - if self.settings.show_submit_arrow { 24.0 } else { 0.0 };
+                let (text_pos, align) = if self.settings.text_align == TextAlign::Center {
+                    (Pos2::new((left_x + right_edge) * 0.5, rect.center().y), Align2::CENTER_CENTER)
+                } else {
+                    (Pos2::new(left_x, rect.center().y), Align2::LEFT_CENTER)
+                };
 
                 p.text(
-                    Pos2::new(left_x, rect.center().y),
-                    Align2::LEFT_CENTER,
+                    text_pos,
+                    align,
                     self.settings.active_placeholder(),
-                    FontId::proportional(self.settings.font_size.min(20.0)),
+                    self.settings.font_choice.font_id(self.settings.font_size.min(20.0)),
                     hint_col,
                 );
 
                 if self.settings.show_submit_arrow {
                     draw_return_arrow(
                         p,
-                        Pos2::new(
-                            rect.right() - self.settings.padding_x.min(28.0) - 9.0,
-                            rect.center().y,
-                        ),
-                        text_col.linear_multiply(0.8),
+                        Pos2::new(rect.right() - pad - 9.0, rect.center().y),
+                        if self.settings.tint_icons_accent {
+                            accent
+                        } else {
+                            text_col.linear_multiply(0.8)
+                        },
                     );
                 }
                 ui.add_space(4.0);
@@ -2387,7 +4093,7 @@ impl SearchifyApp {
             ui.horizontal(|ui| {
                 let hint = self.settings.engine.placeholder();
                 let resp = ui.add_sized(
-                    [ui.available_width() - 78.0, 32.0],
+                    [(ui.available_width() - 78.0).max(80.0), 32.0],
                     egui::TextEdit::singleline(&mut self.settings.custom_label)
                         .hint_text(RichText::new(hint).size(13.0).color(TEXT_MUTED))
                         .font(FontId::proportional(13.5))
@@ -2433,12 +4139,73 @@ impl SearchifyApp {
         });
 
         ui.add_space(18.0);
+        section_heading(ui, "Accent & typography");
+        settings_card(ui, |ui| {
+            color_row(ui, "Accent glow color", &mut self.settings.accent_color, changed);
+            ui.add_space(4.0);
+            if color_swatches(ui, &mut self.settings.accent_color) {
+                *changed = true;
+            }
+
+            card_divider(ui);
+
+            setting_toggle_row(
+                ui,
+                "Tint icons with accent color",
+                Some("Applies your accent color to the search icon and submit arrow."),
+                &mut self.settings.tint_icons_accent,
+                |_| *changed = true,
+            );
+
+            card_divider(ui);
+
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Font style").size(13.5).color(TEXT_PRIMARY));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    for fc in [FontChoice::Mono, FontChoice::Sans] {
+                        if preset_chip(ui, fc.label(), self.settings.font_choice == fc).clicked() {
+                            self.settings.font_choice = fc;
+                            *changed = true;
+                        }
+                    }
+                });
+            });
+
+            card_divider(ui);
+
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Text alignment").size(13.5).color(TEXT_PRIMARY));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    for ta in [TextAlign::Center, TextAlign::Left] {
+                        if preset_chip(ui, ta.label(), self.settings.text_align == ta).clicked() {
+                            self.settings.text_align = ta;
+                            *changed = true;
+                        }
+                    }
+                });
+            });
+        });
+
+        ui.add_space(18.0);
         section_heading(ui, "Shape & dimensions");
         settings_card(ui, |ui| {
             let mut op = self.settings.opacity as f32;
             let pct = format!("{}%", ((op / 255.0) * 100.0).round() as i32);
             if slider_row(ui, "Opacity", &mut op, 100.0..=255.0, &pct) {
                 self.settings.opacity = op.round() as u8;
+                *changed = true;
+            }
+
+            card_divider(ui);
+
+            let idle_pct = format!("{}%", (self.settings.idle_opacity_mult * 100.0).round() as i32);
+            if slider_row(
+                ui,
+                "Idle fade opacity",
+                &mut self.settings.idle_opacity_mult,
+                0.25..=1.0,
+                &idle_pct,
+            ) {
                 *changed = true;
             }
 
@@ -2453,10 +4220,10 @@ impl SearchifyApp {
                 0.0..=max_r,
                 &rad_txt,
             ) {
-                *resize_changed = true;
+                *changed = true;
             }
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 for (name, r) in [
                     ("Square", 0.0),
                     ("Soft", 8.0),
@@ -2466,7 +4233,7 @@ impl SearchifyApp {
                     let selected = (self.settings.corner_radius - r).abs() < 1.0;
                     if preset_chip(ui, name, selected).clicked() {
                         self.settings.corner_radius = r;
-                        *resize_changed = true;
+                        *changed = true;
                     }
                 }
             });
@@ -2517,12 +4284,12 @@ impl SearchifyApp {
         });
 
         ui.add_space(18.0);
-        section_heading(ui, "Border & icons");
+        section_heading(ui, "Border & controls");
         settings_card(ui, |ui| {
             setting_toggle_row(
                 ui,
                 "Show border outline",
-                None,
+                Some("Crisp anti-aliased border rendered inside the widget bounds."),
                 &mut self.settings.show_border,
                 |_| *changed = true,
             );
@@ -2553,12 +4320,364 @@ impl SearchifyApp {
 
             setting_toggle_row(
                 ui,
+                "Show clear (×) button when typing",
+                None,
+                &mut self.settings.show_clear_button,
+                |_| *changed = true,
+            );
+
+            card_divider(ui);
+
+            setting_toggle_row(
+                ui,
+                "Show \"Enter\" hint badge when typing",
+                None,
+                &mut self.settings.show_enter_hint,
+                |_| *changed = true,
+            );
+
+            card_divider(ui);
+
+            setting_toggle_row(
+                ui,
                 "Show submit arrow button",
                 None,
                 &mut self.settings.show_submit_arrow,
                 |_| *changed = true,
             );
         });
+    }
+
+    fn render_animations_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        dt: f32,
+        changed: &mut bool,
+    ) -> bool {
+        let now = Instant::now();
+        let style = if self.settings.animations_enabled {
+            self.settings.anim_style
+        } else {
+            AnimStyle::None
+        };
+        let speed = self.settings.anim_speed;
+        let mut active = false;
+        active |= self.preview_bounce.step(0.0, dt, style, speed);
+        active |= self.preview_energy.step(0.0, dt, style, speed);
+        self.preview_pulses
+            .retain(|(_, t)| now.duration_since(*t).as_secs_f32() < 0.45);
+        if !self.preview_pulses.is_empty() {
+            active = true;
+        }
+
+        section_heading(ui, "Live motion preview");
+        settings_card(ui, |ui| {
+            let (bg, _text_col, hint_col, border_col) = self.settings.colors();
+            let typing_col = Color32::from_rgb(
+                self.settings.typing_anim_color[0],
+                self.settings.typing_anim_color[1],
+                self.settings.typing_anim_color[2],
+            );
+            let pw = ui.available_width().min(440.0).max(160.0);
+            let ph = 48.0_f32;
+            let bar_h = self.settings.typing_bar_thickness.clamp(1.0, 5.0);
+            let glow_int = self.settings.typing_glow_intensity.clamp(0.0, 1.0);
+            let energy = self.preview_energy.value.clamp(0.0, 1.0);
+            let dy = self.preview_bounce.value * 4.0_f32;
+
+            ui.vertical_centered(|ui| {
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(pw, ph + 10.0), Sense::hover());
+                let pill = Rect::from_center_size(
+                    rect.center() + Vec2::new(0.0, dy),
+                    Vec2::new(pw - 8.0, ph),
+                );
+                let radius = self.settings.corner_radius.min(ph * 0.5_f32);
+                let p = ui.painter();
+                p.rect(
+                    pill,
+                    Rounding::same(radius),
+                    bg,
+                    Stroke::new(1.0_f32, border_col),
+                );
+
+                if self.settings.animations_enabled && self.settings.typing_anim_enabled {
+                    let clipped = p.with_clip_rect(pill);
+                    if self.settings.typing_bar_pos == TypingBarPos::FullBorder {
+                        if energy > 0.01 {
+                            clipped.rect_stroke(
+                                pill.shrink(bar_h * 0.5),
+                                Rounding::same((radius - 1.0).max(0.0)),
+                                Stroke::new(
+                                    bar_h,
+                                    Color32::from_rgba_unmultiplied(
+                                        typing_col.r(),
+                                        typing_col.g(),
+                                        typing_col.b(),
+                                        ((energy * 230.0) as i32).clamp(0, 255) as u8,
+                                    ),
+                                ),
+                            );
+                        }
+                    } else {
+                        let y = if self.settings.typing_bar_pos == TypingBarPos::Top {
+                            pill.top() + bar_h * 0.5 + 1.0
+                        } else {
+                            pill.bottom() - bar_h * 0.5 - 1.0
+                        };
+                        let seg_w = (pill.width() - 28.0).max(20.0) * (0.25 + 0.75 * energy);
+                        let seg = Rect::from_center_size(
+                            Pos2::new(pill.center().x, y),
+                            Vec2::new(seg_w, bar_h),
+                        );
+                        if energy > 0.01 {
+                            if glow_int > 0.02 {
+                                clipped.rect_filled(
+                                    seg.expand2(Vec2::new(6.0, 2.5 * glow_int)),
+                                    Rounding::same(bar_h + 2.0),
+                                    Color32::from_rgba_unmultiplied(
+                                        typing_col.r(),
+                                        typing_col.g(),
+                                        typing_col.b(),
+                                        ((energy * 95.0 * glow_int) as i32).clamp(0, 120) as u8,
+                                    ),
+                                );
+                            }
+                            clipped.rect_filled(
+                                seg,
+                                Rounding::same(bar_h),
+                                Color32::from_rgba_unmultiplied(
+                                    typing_col.r(),
+                                    typing_col.g(),
+                                    typing_col.b(),
+                                    ((energy * 235.0) as i32).clamp(0, 255) as u8,
+                                ),
+                            );
+                        }
+                    }
+                    for &(t_pos, started) in &self.preview_pulses {
+                        let age = now.duration_since(started).as_secs_f32() / 0.45_f32;
+                        if (0.0..1.0).contains(&age) {
+                            let ease = 1.0_f32 - (1.0_f32 - age).powi(3);
+                            let alpha = ((1.0_f32 - ease) * 185.0 * (0.4 + 0.6 * glow_int)) as u8;
+                            let px = pill.left() + t_pos * pill.width();
+                            let sy = if self.settings.typing_bar_pos == TypingBarPos::Top {
+                                pill.top() + bar_h + 2.0
+                            } else {
+                                pill.bottom() - bar_h - 2.0
+                            };
+                            clipped.circle_stroke(
+                                Pos2::new(px, sy),
+                                2.0 + ease * (22.0 + 8.0 * glow_int),
+                                Stroke::new(
+                                    1.4_f32,
+                                    Color32::from_rgba_unmultiplied(
+                                        typing_col.r(),
+                                        typing_col.g(),
+                                        typing_col.b(),
+                                        alpha,
+                                    ),
+                                ),
+                            );
+                        }
+                    }
+                }
+
+                p.text(
+                    Pos2::new(pill.left() + 18.0, pill.center().y),
+                    Align2::LEFT_CENTER,
+                    "Preview search typing effect...",
+                    FontId::proportional(13.5),
+                    hint_col,
+                );
+            });
+
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if secondary_button(ui, "Test Bounce").clicked() {
+                    self.preview_bounce.value = 1.0_f32;
+                    self.preview_bounce.vel = 9.0_f32;
+                    active = true;
+                }
+                if primary_button(ui, "Test Typing").clicked() {
+                    self.preview_energy.value = 1.0_f32;
+                    self.preview_energy.vel = 2.0_f32;
+                    let idx = (self.preview_pulses.len() as f32 * 0.19) % 0.72;
+                    self.preview_pulses.push((0.14 + idx, now));
+                    active = true;
+                }
+            });
+        });
+
+        ui.add_space(18.0);
+        section_heading(ui, "Motion style");
+        settings_card(ui, |ui| {
+            setting_toggle_row(
+                ui,
+                "Enable animations",
+                Some("Animations pause automatically when idle so CPU stays at 0%."),
+                &mut self.settings.animations_enabled,
+                |_| *changed = true,
+            );
+
+            if self.settings.animations_enabled {
+                card_divider(ui);
+                ui.label(RichText::new("Motion curve").size(13.0).color(TEXT_MUTED));
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    for st in AnimStyle::ALL {
+                        if preset_chip(ui, st.label(), self.settings.anim_style == st).clicked() {
+                            self.settings.anim_style = st;
+                            self.preview_bounce.value = 0.85_f32;
+                            self.preview_bounce.vel = 7.5_f32;
+                            *changed = true;
+                            active = true;
+                        }
+                    }
+                });
+
+                card_divider(ui);
+
+                let spd_txt = format!("{:.1}×", self.settings.anim_speed);
+                if slider_row(
+                    ui,
+                    "Animation speed",
+                    &mut self.settings.anim_speed,
+                    0.4..=2.2,
+                    &spd_txt,
+                ) {
+                    *changed = true;
+                }
+
+                card_divider(ui);
+                setting_toggle_row(
+                    ui,
+                    "Hover glow",
+                    None,
+                    &mut self.settings.hover_glow,
+                    |_| *changed = true,
+                );
+                card_divider(ui);
+                setting_toggle_row(
+                    ui,
+                    "Focus glow",
+                    None,
+                    &mut self.settings.focus_glow,
+                    |_| *changed = true,
+                );
+                card_divider(ui);
+                setting_toggle_row(
+                    ui,
+                    "Submit bounce",
+                    None,
+                    &mut self.settings.submit_bounce,
+                    |_| *changed = true,
+                );
+                card_divider(ui);
+                setting_toggle_row(
+                    ui,
+                    "Icon micro-animations",
+                    None,
+                    &mut self.settings.icon_animations,
+                    |_| *changed = true,
+                );
+            }
+        });
+
+        ui.add_space(18.0);
+        section_heading(ui, "Typing animation");
+        settings_card(ui, |ui| {
+            setting_toggle_row(
+                ui,
+                "Enable typing animation",
+                Some("Adds fluid reactive motion and glow as you type in the search bar."),
+                &mut self.settings.typing_anim_enabled,
+                |_| *changed = true,
+            );
+
+            if self.settings.typing_anim_enabled {
+                card_divider(ui);
+
+                let cur_style = self.settings.typing_anim_style;
+                for (i, ts) in TypingAnimStyle::ALL.into_iter().enumerate() {
+                    if i > 0 {
+                        card_divider(ui);
+                    }
+                    if radio_option_row(ui, ts.label(), ts.description(), cur_style == ts).clicked()
+                    {
+                        self.settings.typing_anim_style = ts;
+                        self.preview_energy.value = 1.0_f32;
+                        self.preview_pulses.push((0.5, now));
+                        *changed = true;
+                        active = true;
+                    }
+                }
+
+                card_divider(ui);
+
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Bar position").size(13.5).color(TEXT_PRIMARY));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        for pos in TypingBarPos::ALL.into_iter().rev() {
+                            if preset_chip(ui, pos.label(), self.settings.typing_bar_pos == pos)
+                                .clicked()
+                            {
+                                self.settings.typing_bar_pos = pos;
+                                self.preview_energy.value = 1.0_f32;
+                                *changed = true;
+                                active = true;
+                            }
+                        }
+                    });
+                });
+
+                card_divider(ui);
+
+                color_row(
+                    ui,
+                    "Typing animation color",
+                    &mut self.settings.typing_anim_color,
+                    changed,
+                );
+                ui.add_space(4.0);
+                if color_swatches(ui, &mut self.settings.typing_anim_color) {
+                    self.preview_energy.value = 1.0_f32;
+                    self.preview_pulses.push((0.5, now));
+                    *changed = true;
+                    active = true;
+                }
+
+                card_divider(ui);
+
+                let th_txt = format!("{:.1} px", self.settings.typing_bar_thickness);
+                if slider_row(
+                    ui,
+                    "Bar thickness",
+                    &mut self.settings.typing_bar_thickness,
+                    1.0..=5.0,
+                    &th_txt,
+                ) {
+                    *changed = true;
+                }
+
+                card_divider(ui);
+
+                let gl_txt = format!(
+                    "{}%",
+                    (self.settings.typing_glow_intensity * 100.0).round() as i32
+                );
+                if slider_row(
+                    ui,
+                    "Glow intensity",
+                    &mut self.settings.typing_glow_intensity,
+                    0.0..=1.0,
+                    &gl_txt,
+                ) {
+                    *changed = true;
+                }
+            }
+        });
+
+        active
     }
 
     fn render_position_tab(
@@ -2788,11 +4907,18 @@ impl SearchifyApp {
                             let launch = self.settings.launch_at_login;
                             let fast = self.settings.fast_startup;
                             let admin = self.settings.admin_startup_priority;
+                            let repo = self.settings.github_repo.clone();
+                            let auto_u = self.settings.auto_update;
+                            let auto_i = self.settings.auto_install_updates;
                             self.settings = Settings::default();
                             self.settings.launch_at_login = launch;
                             self.settings.fast_startup = fast;
                             self.settings.admin_startup_priority = admin;
+                            self.settings.github_repo = repo;
+                            self.settings.auto_update = auto_u;
+                            self.settings.auto_install_updates = auto_i;
                             self.confirm_reset = false;
+                            self.applied_dwm_widget = false;
                             self.applied_desktop_owner = false;
                             self.applied_toolwindow = None;
                             *changed = true;
@@ -2812,7 +4938,7 @@ impl SearchifyApp {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(APP_NAME).size(13.5).color(TEXT_PRIMARY));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new("v0.2.0").size(12.5).color(TEXT_MUTED));
+                    ui.label(RichText::new(APP_VERSION_LABEL).size(12.5).color(TEXT_MUTED));
                 });
             });
         });
@@ -2880,6 +5006,44 @@ fn color_row(ui: &mut egui::Ui, label: &str, rgb: &mut [u8; 3], changed: &mut bo
             }
         });
     });
+}
+
+fn color_swatches(ui: &mut egui::Ui, rgb: &mut [u8; 3]) -> bool {
+    const SWATCHES: [[u8; 3]; 8] = [
+        [10, 132, 255],  // Blue
+        [94, 92, 230],   // Indigo
+        [191, 90, 242],  // Purple
+        [255, 55, 95],   // Pink
+        [255, 159, 10],  // Amber
+        [48, 209, 88],   // Green
+        [100, 210, 255], // Cyan
+        [238, 238, 240], // White
+    ];
+    let mut picked = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(7.0, 6.0);
+        for sw in SWATCHES {
+            let (rect, resp) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
+            let selected = *rgb == sw;
+            let col = Color32::from_rgb(sw[0], sw[1], sw[2]);
+            let p = ui.painter();
+            if selected {
+                p.circle_stroke(rect.center(), 10.0, Stroke::new(1.8_f32, Color32::WHITE));
+            } else if resp.hovered() {
+                p.circle_stroke(
+                    rect.center(),
+                    10.0,
+                    Stroke::new(1.2_f32, Color32::from_rgb(160, 160, 168)),
+                );
+            }
+            p.circle_filled(rect.center(), 7.5, col);
+            if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                *rgb = sw;
+                picked = true;
+            }
+        }
+    });
+    picked
 }
 
 fn setting_toggle_row(
@@ -3070,33 +5234,107 @@ fn slider_row(
     range: std::ops::RangeInclusive<f32>,
     readout: &str,
 ) -> bool {
+    let min = *range.start();
+    let max = *range.end();
+    let span = (max - min).max(f32::EPSILON);
+    let total_w = ui.available_width().max(160.0);
+    let row_h = 26.0_f32;
+    let readout_w = 58.0_f32;
+    let gap = 10.0_f32;
+    let compact = total_w < 300.0;
+    let label_w = if compact {
+        (total_w * 0.36_f32).clamp(80.0, 130.0)
+    } else {
+        (total_w * 0.38_f32).clamp(112.0, 175.0)
+    };
+    let slider_w = (total_w - label_w - readout_w - gap * 2.0).max(56.0);
+
+    let (row_rect, _) = ui.allocate_exact_size(Vec2::new(total_w, row_h), Sense::hover());
+    let label_rect = Rect::from_min_size(row_rect.min, Vec2::new(label_w, row_h));
+    let track_rect = Rect::from_min_size(
+        Pos2::new(label_rect.right() + gap, row_rect.top()),
+        Vec2::new(slider_w, row_h),
+    );
+    let readout_rect = Rect::from_min_size(
+        Pos2::new(track_rect.right() + gap, row_rect.top() + 2.0),
+        Vec2::new(readout_w, row_h - 4.0),
+    );
+
+    let p = ui.painter();
+    p.with_clip_rect(label_rect).text(
+        Pos2::new(label_rect.left(), label_rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(13.5),
+        TEXT_PRIMARY,
+    );
+
     let mut changed = false;
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(label).size(13.5).color(TEXT_PRIMARY));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            Frame::none()
-                .fill(INPUT_BG)
-                .rounding(Rounding::same(5.0))
-                .stroke(Stroke::new(1.0_f32, INPUT_BORDER))
-                .inner_margin(Margin::symmetric(7.0, 2.0))
-                .show(ui, |ui| {
-                    ui.set_min_width(44.0);
-                    ui.with_layout(
-                        Layout::centered_and_justified(egui::Direction::LeftToRight),
-                        |ui| {
-                            ui.label(RichText::new(readout).size(11.5).color(TEXT_PRIMARY));
-                        },
-                    );
-                });
-            ui.add_space(6.0);
-            if ui
-                .add(egui::Slider::new(value, range).show_value(false))
-                .changed()
-            {
+    let id = ui.id().with(("slider_row", label));
+    let resp = ui.interact(track_rect, id, Sense::click_and_drag());
+    let thumb_r = 7.0_f32;
+    let usable_l = track_rect.left() + thumb_r;
+    let usable_r = track_rect.right() - thumb_r;
+    let usable_w = (usable_r - usable_l).max(1.0);
+
+    if resp.clicked() || resp.dragged() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let t = ((pos.x - usable_l) / usable_w).clamp(0.0, 1.0);
+            let new_val = min + t * span;
+            if (new_val - *value).abs() > 1e-4 {
+                *value = new_val;
                 changed = true;
             }
-        });
-    });
+        }
+    }
+
+    let t = ((*value - min) / span).clamp(0.0, 1.0);
+    let cy = track_rect.center().y;
+    let thumb_x = usable_l + t * usable_w;
+    let bg_bar = Rect::from_min_max(
+        Pos2::new(usable_l, cy - 2.2),
+        Pos2::new(usable_r, cy + 2.2),
+    );
+    p.rect_filled(bg_bar, Rounding::same(2.2), Color32::from_rgb(64, 64, 70));
+
+    let fill_bar = Rect::from_min_max(
+        Pos2::new(usable_l, cy - 2.2),
+        Pos2::new(thumb_x.max(usable_l), cy + 2.2),
+    );
+    p.rect_filled(fill_bar, Rounding::same(2.2), ACCENT_BLUE);
+
+    let r = if resp.dragged() {
+        thumb_r + 1.0
+    } else if resp.hovered() {
+        thumb_r + 0.5
+    } else {
+        thumb_r
+    };
+    p.circle_filled(Pos2::new(thumb_x, cy), r, Color32::WHITE);
+    p.circle_stroke(
+        Pos2::new(thumb_x, cy),
+        r,
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 60)),
+    );
+
+    p.rect(
+        readout_rect,
+        Rounding::same(5.0),
+        INPUT_BG,
+        Stroke::new(1.0_f32, INPUT_BORDER),
+    );
+    p.text(
+        readout_rect.center(),
+        Align2::CENTER_CENTER,
+        readout,
+        FontId::proportional(11.5),
+        TEXT_PRIMARY,
+    );
+
+    if resp.hovered() || resp.dragged() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+
     changed
 }
 
@@ -3199,8 +5437,18 @@ fn styled_text_input(ui: &mut egui::Ui, text: &mut String, hint: &str) -> bool {
     .changed()
 }
 
-fn sidebar_tab_item(ui: &mut egui::Ui, tab: SettingsTab, selected: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
+fn sidebar_tab_item(
+    ui: &mut egui::Ui,
+    tab: SettingsTab,
+    selected: bool,
+    compact: bool,
+) -> egui::Response {
+    let w = if compact {
+        38.0
+    } else {
+        ui.available_width()
+    };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 34.0), Sense::click());
     let bg = if selected {
         ACCENT_BLUE
     } else if resp.hovered() {
@@ -3210,8 +5458,12 @@ fn sidebar_tab_item(ui: &mut egui::Ui, tab: SettingsTab, selected: bool) -> egui
     };
     ui.painter().rect_filled(rect, Rounding::same(8.0), bg);
 
-    let badge_rect =
-        Rect::from_center_size(Pos2::new(rect.left() + 18.0, rect.center().y), Vec2::splat(20.0));
+    let badge_center = if compact {
+        rect.center()
+    } else {
+        Pos2::new(rect.left() + 18.0, rect.center().y)
+    };
+    let badge_rect = Rect::from_center_size(badge_center, Vec2::splat(20.0));
     let badge_col = if selected {
         Color32::from_rgba_unmultiplied(255, 255, 255, 58)
     } else {
@@ -3219,6 +5471,7 @@ fn sidebar_tab_item(ui: &mut egui::Ui, tab: SettingsTab, selected: bool) -> egui
             SettingsTab::General => Color32::from_rgb(122, 122, 128),
             SettingsTab::SearchEngine => ACCENT_BLUE,
             SettingsTab::Appearance => Color32::from_rgb(94, 92, 230),
+            SettingsTab::Animations => Color32::from_rgb(255, 55, 95),
             SettingsTab::Position => Color32::from_rgb(255, 159, 10),
             SettingsTab::Advanced => Color32::from_rgb(142, 142, 147),
         }
@@ -3227,15 +5480,58 @@ fn sidebar_tab_item(ui: &mut egui::Ui, tab: SettingsTab, selected: bool) -> egui
         .rect_filled(badge_rect, Rounding::same(5.5), badge_col);
     draw_tab_icon(ui.painter(), badge_rect.center(), tab, Color32::WHITE);
 
-    ui.painter().text(
-        Pos2::new(rect.left() + 36.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        tab.title(),
-        FontId::proportional(13.0),
-        if selected { Color32::WHITE } else { TEXT_PRIMARY },
-    );
+    if !compact {
+        ui.painter().text(
+            Pos2::new(rect.left() + 36.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            tab.title(),
+            FontId::proportional(13.0),
+            if selected { Color32::WHITE } else { TEXT_PRIMARY },
+        );
+    }
 
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    if compact {
+        resp.on_hover_text(tab.title())
+    } else {
+        resp
+    }
+}
+
+fn sidebar_toggle_button(ui: &mut egui::Ui, expanded: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(28.0, 26.0), Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(
+            rect,
+            Rounding::same(6.0),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 18),
+        );
+    }
+    let col = if expanded {
+        TEXT_PRIMARY
+    } else {
+        TEXT_MUTED
+    };
+    let st = Stroke::new(1.3_f32, col);
+    let box_r = Rect::from_center_size(rect.center(), Vec2::new(14.0, 11.0));
+    ui.painter().rect_stroke(box_r, Rounding::same(2.2), st);
+    let div_x = box_r.left() + 4.8;
+    ui.painter().line_segment(
+        [Pos2::new(div_x, box_r.top() + 0.5), Pos2::new(div_x, box_r.bottom() - 0.5)],
+        st,
+    );
+    if expanded {
+        ui.painter().rect_filled(
+            Rect::from_min_max(
+                Pos2::new(box_r.left() + 1.0, box_r.top() + 1.0),
+                Pos2::new(div_x, box_r.bottom() - 1.0),
+            ),
+            Rounding::same(1.0),
+            Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 110),
+        );
+    }
     resp.on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(if expanded { "Collapse sidebar" } else { "Expand sidebar" })
 }
 
 fn nav_arrow_button(ui: &mut egui::Ui, is_back: bool, enabled: bool) -> bool {
@@ -3361,6 +5657,53 @@ fn draw_checkmark(p: &egui::Painter, c: Pos2, scale: f32, color: Color32) {
     );
 }
 
+fn draw_clear_icon(p: &egui::Painter, c: Pos2, color: Color32) {
+    let st = Stroke::new(1.5_f32, color);
+    p.line_segment([c + Vec2::new(-3.2, -3.2), c + Vec2::new(3.2, 3.2)], st);
+    p.line_segment([c + Vec2::new(3.2, -3.2), c + Vec2::new(-3.2, 3.2)], st);
+}
+
+fn draw_lock_icon(p: &egui::Painter, c: Pos2, locked: bool, color: Color32) {
+    let st = Stroke::new(1.3_f32, color);
+    let body = Rect::from_center_size(c + Vec2::new(0.0, 2.0), Vec2::new(8.5, 6.2));
+    p.rect_stroke(body, Rounding::same(1.5), st);
+    let shackle_dx = if locked { 0.0 } else { 1.4 };
+    p.line_segment(
+        [Pos2::new(c.x - 2.6 + shackle_dx, c.y - 1.1), Pos2::new(c.x - 2.6 + shackle_dx, c.y - 3.6)],
+        st,
+    );
+    p.line_segment(
+        [Pos2::new(c.x - 2.6 + shackle_dx, c.y - 3.6), Pos2::new(c.x + 2.6 + shackle_dx, c.y - 3.6)],
+        st,
+    );
+    p.line_segment(
+        [Pos2::new(c.x + 2.6 + shackle_dx, c.y - 3.6), Pos2::new(c.x + 2.6 + shackle_dx, c.y - 1.1)],
+        st,
+    );
+}
+
+fn draw_gear_icon(p: &egui::Painter, c: Pos2, color: Color32) {
+    let st = Stroke::new(1.25_f32, color);
+    p.circle_stroke(c, 3.0, st);
+    for i in 0..6 {
+        let ang = (i as f32) * std::f32::consts::TAU / 6.0;
+        let dir = Vec2::new(ang.cos(), ang.sin());
+        p.line_segment([c + dir * 3.4, c + dir * 5.2], st);
+    }
+}
+
+fn draw_quit_icon(p: &egui::Painter, c: Pos2, color: Color32) {
+    let st = Stroke::new(1.35_f32, color);
+    p.line_segment([Pos2::new(c.x, c.y - 5.2), Pos2::new(c.x, c.y - 0.8)], st);
+    let mut pts = Vec::with_capacity(13);
+    for i in 0..=12 {
+        let ang = -0.35_f32 + (i as f32 / 12.0) * (std::f32::consts::TAU - 2.4_f32);
+        let a = ang - std::f32::consts::FRAC_PI_2 + 1.55_f32;
+        pts.push(c + Vec2::new(a.cos(), a.sin()) * 4.6);
+    }
+    p.add(egui::Shape::line(pts, st));
+}
+
 fn draw_tab_icon(p: &egui::Painter, c: Pos2, tab: SettingsTab, color: Color32) {
     let st = Stroke::new(1.35_f32, color);
     match tab {
@@ -3380,6 +5723,19 @@ fn draw_tab_icon(p: &egui::Painter, c: Pos2, tab: SettingsTab, color: Color32) {
                 let ang = -std::f32::consts::FRAC_PI_2 + (i as f32 / 12.0) * std::f32::consts::PI;
                 pts.push(c + Vec2::new(ang.cos(), ang.sin()) * 4.8);
             }
+            p.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+        SettingsTab::Animations => {
+            let pts = vec![
+                c + Vec2::new(0.0, -5.8),
+                c + Vec2::new(1.6, -1.6),
+                c + Vec2::new(5.8, 0.0),
+                c + Vec2::new(1.6, 1.6),
+                c + Vec2::new(0.0, 5.8),
+                c + Vec2::new(-1.6, 1.6),
+                c + Vec2::new(-5.8, 0.0),
+                c + Vec2::new(-1.6, -1.6),
+            ];
             p.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
         }
         SettingsTab::Position => {
