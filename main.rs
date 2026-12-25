@@ -18,8 +18,9 @@ use std::{
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
 const APP_NAME: &str = "Searchify";
-const APP_VERSION: &str = "1.1.0";
-const APP_VERSION_LABEL: &str = "v1.1";
+const APP_VERSION: &str = "1.2.0";
+const APP_VERSION_LABEL: &str = "v1.2";
+const DEFAULT_GITHUB_REPO: &str = "kercix1/searchify";
 const SETTINGS_TITLE: &str = "Searchify Settings";
 const TRAY_MENU_TITLE: &str = "SearchifyMenu";
 const STARTUP_TASK_NAME: &str = "Searchify";
@@ -510,9 +511,7 @@ struct Settings {
     #[serde(default = "default_true")]
     open_direct_urls: bool,
 
-    // Auto-update (GitHub Releases)
-    #[serde(default)]
-    github_repo: String,
+    // Auto-update (GitHub Releases — uses DEFAULT_GITHUB_REPO)
     #[serde(default = "default_true")]
     auto_update: bool,
     #[serde(default = "default_true")]
@@ -603,7 +602,6 @@ impl Default for Settings {
             clear_after_search: true,
             refocus_after_search: true,
             open_direct_urls: true,
-            github_repo: String::new(),
             auto_update: true,
             auto_install_updates: true,
             accent_color: default_accent(),
@@ -741,43 +739,73 @@ fn save_settings(settings: &Settings) {
     }
 }
 
-fn create_tray_icon() -> Icon {
-    let size = 32usize;
-    let mut rgba = vec![0u8; size * size * 4];
-    let center = 15.5_f32;
-    for y in 0..size {
-        for x in 0..size {
-            let idx = (y * size + x) * 4;
-            let dx = x as f32 - center;
-            let dy = y as f32 - center;
+fn render_app_icon_rgba(size: u32) -> Vec<u8> {
+    let s = size as usize;
+    let mut rgba = vec![0u8; s * s * 4];
+    let scale = size as f32 / 32.0_f32;
+    let center = (size as f32 - 1.0_f32) * 0.5_f32;
+    let outer_r = 14.5_f32 * scale;
+    let ring_inner_r = 13.2_f32 * scale;
+    let lens_cx = 13.5_f32 * scale;
+    let lens_cy = 13.5_f32 * scale;
+    let lens_r = 6.0_f32 * scale;
+    let stroke_half = 1.35_f32 * scale;
+    let h_min = 17.0_f32 * scale;
+    let h_max = 23.0_f32 * scale;
+    let h_half = 1.35_f32 * scale;
+
+    for y in 0..s {
+        for x in 0..s {
+            let idx = (y * s + x) * 4;
+            let xf = x as f32;
+            let yf = y as f32;
+            let dx = xf - center;
+            let dy = yf - center;
             let dist = (dx * dx + dy * dy).sqrt();
-            if dist <= 14.5 {
-                rgba[idx] = 30;
-                rgba[idx + 1] = 30;
-                rgba[idx + 2] = 32;
-                rgba[idx + 3] = 255;
-
-                if dist >= 13.3 {
-                    rgba[idx] = 68;
-                    rgba[idx + 1] = 68;
-                    rgba[idx + 2] = 74;
-                }
-
-                let rdx = x as f32 - 13.5;
-                let rdy = y as f32 - 13.5;
-                let rdist = (rdx * rdx + rdy * rdy).sqrt();
-                let ring = (rdist - 6.0).abs() < 1.35;
-                let handle =
-                    x >= 17 && x <= 23 && y >= 17 && y <= 23 && (x as i32 - y as i32).abs() <= 1;
-                if ring || handle {
-                    rgba[idx] = 232;
-                    rgba[idx + 1] = 232;
-                    rgba[idx + 2] = 236;
-                }
+            let edge_alpha = ((outer_r + 0.5_f32 - dist).clamp(0.0, 1.0) * 255.0).round() as u8;
+            if edge_alpha == 0 {
+                continue;
             }
+
+            let (mut r, mut g, mut b) = if dist >= ring_inner_r {
+                (76u8, 76u8, 84u8)
+            } else {
+                (28u8, 28u8, 32u8)
+            };
+
+            let rdx = xf - lens_cx;
+            let rdy = yf - lens_cy;
+            let rdist = (rdx * rdx + rdy * rdy).sqrt();
+            let on_ring = (rdist - lens_r).abs() < stroke_half;
+            let on_handle =
+                xf >= h_min && xf <= h_max && yf >= h_min && yf <= h_max && (xf - yf).abs() <= h_half;
+            if on_ring || on_handle {
+                r = 236;
+                g = 236;
+                b = 240;
+            }
+
+            rgba[idx] = r;
+            rgba[idx + 1] = g;
+            rgba[idx + 2] = b;
+            rgba[idx + 3] = edge_alpha;
         }
     }
-    Icon::from_rgba(rgba, size as u32, size as u32).expect("Failed to create tray icon")
+    rgba
+}
+
+fn create_tray_icon() -> Icon {
+    let size = 32u32;
+    Icon::from_rgba(render_app_icon_rgba(size), size, size).expect("Failed to create tray icon")
+}
+
+fn create_window_icon() -> Arc<egui::IconData> {
+    let size = 48u32;
+    Arc::new(egui::IconData {
+        rgba: render_app_icon_rgba(size),
+        width: size,
+        height: size,
+    })
 }
 
 // ---------- Lightweight Spring Physics ----------
@@ -793,6 +821,11 @@ impl Spring {
     }
 
     fn step(&mut self, target: f32, dt: f32, style: AnimStyle, speed: f32) -> bool {
+        if (target - self.value).abs() < 0.002 && self.vel.abs() < 0.01 {
+            self.value = target;
+            self.vel = 0.0;
+            return false;
+        }
         let dt = dt.clamp(0.001, 0.05) * speed.clamp(0.4, 2.2);
         match style {
             AnimStyle::None => {
@@ -897,7 +930,9 @@ mod win_util {
     const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 3;
     const DWMWA_EXCLUDED_FROM_PEEK: u32 = 12;
     const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWA_BORDER_COLOR: u32 = 34;
     const DWMWCP_DONOTROUND: u32 = 1;
+    const DWMWCP_ROUND: u32 = 2;
 
     #[link(name = "dwmapi")]
     extern "system" {
@@ -994,6 +1029,43 @@ mod win_util {
                 hwnd,
                 DWMWA_WINDOW_CORNER_PREFERENCE,
                 &corner as *const u32 as *const c_void,
+                4,
+            );
+        }
+    }
+
+    /// Applies crisp native Windows 11 rounded corners and subtle border to the tray popup.
+    pub fn configure_rounded_menu(hwnd: HWND) {
+        if hwnd == 0 {
+            return;
+        }
+        unsafe {
+            let one: u32 = 1;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_TRANSITIONS_FORCEDISABLED,
+                &one as *const u32 as *const c_void,
+                4,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_EXCLUDED_FROM_PEEK,
+                &one as *const u32 as *const c_void,
+                4,
+            );
+            let corner = DWMWCP_ROUND;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                &corner as *const u32 as *const c_void,
+                4,
+            );
+            // COLORREF 0x00BBGGRR for subtle dark border rgb(64, 64, 70)
+            let border_color: u32 = 0x0046_4040;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                &border_color as *const u32 as *const c_void,
                 4,
             );
         }
@@ -1840,16 +1912,17 @@ fn main() -> eframe::Result<()> {
     win_util::apply_priority(settings.high_priority);
 
     let update_state = Arc::new(updater::UpdateState::new());
-    if settings.auto_update && !settings.github_repo.trim().is_empty() {
+    if settings.auto_update {
         updater::spawn_check(
             update_state.clone(),
-            settings.github_repo.clone(),
+            DEFAULT_GITHUB_REPO.to_string(),
             settings.auto_install_updates,
             true,
         );
     }
 
     win_util::enable_dark_mode_menus();
+    let app_icon = create_window_icon();
 
     let signal = Arc::new(TraySignal::new());
     let sig_cb = signal.clone();
@@ -1887,6 +1960,7 @@ fn main() -> eframe::Result<()> {
         .expect("Failed to build tray icon");
 
     let mut viewport = ViewportBuilder::default()
+        .with_icon(app_icon.clone())
         .with_inner_size([settings.width, settings.height])
         .with_decorations(false)
         .with_transparent(true)
@@ -1923,7 +1997,12 @@ fn main() -> eframe::Result<()> {
             style.visuals.window_shadow = egui::epaint::Shadow::NONE;
             style.visuals.popup_shadow = egui::epaint::Shadow::NONE;
             cc.egui_ctx.set_style(style);
-            Ok(Box::new(SearchifyApp::new(settings, signal, update_state)))
+            Ok(Box::new(SearchifyApp::new(
+                settings,
+                signal,
+                update_state,
+                app_icon,
+            )))
         }),
     )
 }
@@ -1936,11 +2015,13 @@ struct SearchifyApp {
     settings_path_str: String,
     tray_signal: Arc<TraySignal>,
     update_state: Arc<updater::UpdateState>,
+    app_icon: Arc<egui::IconData>,
 
     widget_hwnd: isize,
     applied_dwm_widget: bool,
     applied_desktop_owner: bool,
     applied_toolwindow: Option<bool>,
+    startup_ram_trimmed: bool,
     restore_frames_left: u8,
     last_observed_pos: Option<(i32, i32)>,
     last_move_time: Option<Instant>,
@@ -1974,6 +2055,7 @@ struct SearchifyApp {
     tray_menu_pos: (f32, f32),
     tray_menu_opened_at: Instant,
     tray_menu_focused_once: bool,
+    tray_menu_dwm_applied: bool,
 
     // Settings Window
     settings_alive: bool,
@@ -1995,6 +2077,7 @@ impl SearchifyApp {
         settings: Settings,
         tray_signal: Arc<TraySignal>,
         update_state: Arc<updater::UpdateState>,
+        app_icon: Arc<egui::IconData>,
     ) -> Self {
         let live_pos = settings.pos_x.zip(settings.pos_y);
         let now = Instant::now();
@@ -2004,10 +2087,12 @@ impl SearchifyApp {
             settings_path_str: settings_path().to_string_lossy().to_string(),
             tray_signal,
             update_state,
+            app_icon,
             widget_hwnd: 0,
             applied_dwm_widget: false,
             applied_desktop_owner: false,
             applied_toolwindow: None,
+            startup_ram_trimmed: false,
             restore_frames_left: 3,
             last_observed_pos: live_pos,
             last_move_time: None,
@@ -2036,6 +2121,7 @@ impl SearchifyApp {
             tray_menu_pos: (100.0, 100.0),
             tray_menu_opened_at: now,
             tray_menu_focused_once: false,
+            tray_menu_dwm_applied: false,
             settings_alive: false,
             settings_visible: false,
             settings_needs_focus: false,
@@ -2062,11 +2148,11 @@ impl SearchifyApp {
 
     fn close_settings(&mut self) {
         self.settings_visible = false;
-        if self.settings.sleep_when_idle {
-            self.settings_alive = false;
-            self.settings_theme_applied = false;
-            win_util::trim_ram();
-        }
+        self.settings_alive = false;
+        self.settings_theme_applied = false;
+        self.settings_search.clear();
+        self.preview_pulses.clear();
+        win_util::trim_ram();
     }
 
     fn navigate_to_tab(&mut self, tab: SettingsTab) {
@@ -2161,13 +2247,14 @@ impl SearchifyApp {
         let ppp = ctx.pixels_per_point().max(0.5);
         let (cx, cy) = win_util::cursor_pos();
         let menu_w = (192.0 * ppp) as i32;
-        let menu_h = (132.0 * ppp) as i32;
+        let menu_h = (128.0 * ppp) as i32;
         let (px, py) =
             win_util::clamp_to_virtual_screen(cx - menu_w + (8.0 * ppp) as i32, cy - menu_h - (6.0 * ppp) as i32, menu_w, menu_h);
         self.tray_menu_pos = (px as f32 / ppp, py as f32 / ppp);
         self.tray_menu_open = true;
         self.tray_menu_opened_at = Instant::now();
         self.tray_menu_focused_once = false;
+        self.tray_menu_dwm_applied = false;
         self.last_active_time = Instant::now();
         self.is_sleeping = false;
         ctx.request_repaint();
@@ -2176,6 +2263,7 @@ impl SearchifyApp {
     fn close_tray_menu(&mut self) {
         self.tray_menu_open = false;
         self.tray_menu_focused_once = false;
+        self.tray_menu_dwm_applied = false;
     }
 
     fn handle_tray_events(&mut self, ctx: &egui::Context) {
@@ -2248,8 +2336,17 @@ impl SearchifyApp {
             return;
         }
 
+        if !self.startup_ram_trimmed {
+            self.startup_ram_trimmed = true;
+            win_util::trim_ram();
+        }
+
         if self.settings.keep_visible_win_d {
             win_util::ensure_not_minimized(hwnd, self.settings.window_layer);
+        }
+
+        if self.is_sleeping && !self.pos_dirty && !self.settings.locked {
+            return;
         }
 
         if let Some((cur_x, cur_y)) = win_util::get_window_rect(hwnd) {
@@ -2362,19 +2459,33 @@ impl eframe::App for SearchifyApp {
         let focused = ctx.input(|i| i.focused);
 
         let mut anim_active = false;
-        anim_active |= self
-            .hover_spring
-            .step(if hovered { 1.0 } else { 0.0 }, dt, effective_style, speed);
-        anim_active |= self
-            .focus_spring
-            .step(if focused { 1.0 } else { 0.0 }, dt, effective_style, speed);
-        anim_active |= self.submit_spring.step(0.0, dt, effective_style, speed);
-        anim_active |= self.typing_energy.step(0.0, dt, effective_style, speed);
+        if self.settings.animations_enabled {
+            anim_active |= self
+                .hover_spring
+                .step(if hovered { 1.0 } else { 0.0 }, dt, effective_style, speed);
+            anim_active |= self
+                .focus_spring
+                .step(if focused { 1.0 } else { 0.0 }, dt, effective_style, speed);
+            anim_active |= self.submit_spring.step(0.0, dt, effective_style, speed);
+            anim_active |= self.typing_energy.step(0.0, dt, effective_style, speed);
 
-        self.typing_pulses
-            .retain(|(_, t)| now.duration_since(*t).as_secs_f32() < 0.45);
-        if !self.typing_pulses.is_empty() {
-            anim_active = true;
+            if !self.typing_pulses.is_empty() {
+                self.typing_pulses
+                    .retain(|(_, t)| now.duration_since(*t).as_secs_f32() < 0.45);
+                if !self.typing_pulses.is_empty() {
+                    anim_active = true;
+                }
+            }
+        } else {
+            self.hover_spring.value = if hovered { 1.0 } else { 0.0 };
+            self.hover_spring.vel = 0.0;
+            self.focus_spring.value = if focused { 1.0 } else { 0.0 };
+            self.focus_spring.vel = 0.0;
+            self.submit_spring.value = 0.0;
+            self.submit_spring.vel = 0.0;
+            self.typing_energy.value = 0.0;
+            self.typing_energy.vel = 0.0;
+            self.typing_pulses.clear();
         }
 
         let (base_bg, text_col, hint_col, border_col) = self.settings.colors();
@@ -2432,23 +2543,6 @@ impl eframe::App for SearchifyApp {
                 let p = ui.painter();
 
                 p.rect_filled(pill_rect, rounding, bg);
-
-                // Subtle top inner glass highlight for depth
-                if bg.a() > 90 {
-                    let hi_rect = Rect::from_min_max(
-                        Pos2::new(pill_rect.left() + radius.max(6.0), pill_rect.top() + 0.8),
-                        Pos2::new(pill_rect.right() - radius.max(6.0), pill_rect.top() + 1.8),
-                    );
-                    if hi_rect.width() > 8.0 {
-                        p.line_segment(
-                            [hi_rect.left_center(), hi_rect.right_center()],
-                            Stroke::new(
-                                1.0_f32,
-                                Color32::from_rgba_unmultiplied(255, 255, 255, 16),
-                            ),
-                        );
-                    }
-                }
 
                 // Hover & focus glow (inset so DWM never clips it)
                 let glow_t = (if self.settings.focus_glow {
@@ -2836,16 +2930,18 @@ impl eframe::App for SearchifyApp {
                         }
                         anim_active = true;
                     }
-                } else if let Some(tr) = text_rect_opt {
-                    let est = (cur_len as f32) * (self.settings.font_size * 0.54_f32);
-                    let target_x = if self.settings.text_align == TextAlign::Center {
-                        (tr.center().x + est * 0.5_f32).clamp(tr.left() + 8.0, tr.right() - 8.0)
-                    } else {
-                        (tr.left() + est).clamp(tr.left() + 8.0, tr.right() - 8.0)
-                    };
-                    anim_active |=
-                        self.caret_x_spring
-                            .step(target_x, dt, effective_style, speed);
+                } else if typing_active && !self.query.is_empty() {
+                    if let Some(tr) = text_rect_opt {
+                        let est = (cur_len as f32) * (self.settings.font_size * 0.54_f32);
+                        let target_x = if self.settings.text_align == TextAlign::Center {
+                            (tr.center().x + est * 0.5_f32).clamp(tr.left() + 8.0, tr.right() - 8.0)
+                        } else {
+                            (tr.left() + est).clamp(tr.left() + 8.0, tr.right() - 8.0)
+                        };
+                        anim_active |=
+                            self.caret_x_spring
+                                .step(target_x, dt, effective_style, speed);
+                    }
                 }
 
                 // Threshold-based drag vs click (fixes Win/top-edge tap glitch!)
@@ -2888,15 +2984,15 @@ impl eframe::App for SearchifyApp {
                 }
             });
 
-        // Custom dark tray right-click menu popup
+        // Custom dark tray right-click menu popup (native Windows 11 rounded corners)
         if self.tray_menu_open {
             let menu_id = ViewportId::from_hash_of("searchify_tray_menu");
             let menu_builder = ViewportBuilder::default()
                 .with_title(TRAY_MENU_TITLE)
                 .with_position([self.tray_menu_pos.0, self.tray_menu_pos.1])
-                .with_inner_size([192.0, 132.0])
+                .with_inner_size([192.0, 128.0])
                 .with_decorations(false)
-                .with_transparent(true)
+                .with_transparent(false)
                 .with_resizable(false)
                 .with_taskbar(false)
                 .with_always_on_top()
@@ -2904,11 +3000,15 @@ impl eframe::App for SearchifyApp {
 
             ctx.show_viewport_immediate(menu_id, menu_builder, |mctx, _class| {
                 let elapsed = self.tray_menu_opened_at.elapsed();
-                if elapsed < Duration::from_millis(80) && !self.tray_menu_focused_once {
+                if !self.tray_menu_dwm_applied {
                     let hwnd = win_util::find_hwnd_by_title(TRAY_MENU_TITLE);
                     if hwnd != 0 {
+                        win_util::configure_rounded_menu(hwnd);
                         win_util::bring_to_front(hwnd);
+                        self.tray_menu_dwm_applied = true;
                     }
+                }
+                if !self.tray_menu_focused_once {
                     mctx.send_viewport_cmd(ViewportCommand::Focus);
                     self.tray_menu_focused_once = true;
                 }
@@ -2925,18 +3025,11 @@ impl eframe::App for SearchifyApp {
                 let mut quit_clicked = false;
 
                 egui::CentralPanel::default()
-                    .frame(Frame::none())
+                    .frame(Frame::none().fill(Color32::from_rgb(30, 30, 32)))
                     .show(mctx, |ui| {
-                        let r = ui.max_rect().shrink(2.0);
-                        ui.painter().rect(
-                            r,
-                            Rounding::same(10.0),
-                            Color32::from_rgb(30, 30, 32),
-                            Stroke::new(1.0_f32, Color32::from_rgb(64, 64, 70)),
-                        );
-
+                        let r = ui.max_rect();
                         ui.allocate_new_ui(
-                            egui::UiBuilder::new().max_rect(r.shrink(6.0)),
+                            egui::UiBuilder::new().max_rect(r.shrink(7.0)),
                             |ui| {
                                 ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
 
@@ -3126,6 +3219,7 @@ impl eframe::App for SearchifyApp {
             let viewport_id = ViewportId::from_hash_of("searchify_settings_window");
             let builder = ViewportBuilder::default()
                 .with_title(SETTINGS_TITLE)
+                .with_icon(self.app_icon.clone())
                 .with_inner_size([860.0, 580.0])
                 .with_min_inner_size([440.0, 380.0])
                 .with_decorations(false)
@@ -3444,19 +3538,22 @@ impl eframe::App for SearchifyApp {
 
         if anim_active || preview_anim_active {
             ctx.request_repaint();
-        } else {
-            let sleep_ms = if self.settings_visible || self.tray_menu_open {
-                300
-            } else if self.is_sleeping {
-                if self.settings.keep_visible_win_d {
-                    550
-                } else {
-                    1200
-                }
-            } else {
-                250
-            };
-            ctx.request_repaint_after(Duration::from_millis(sleep_ms));
+        } else if self.pos_dirty {
+            ctx.request_repaint_after(Duration::from_millis(260));
+        } else if self.settings_visible || self.tray_menu_open {
+            // Event-driven: wakes instantly on input, zero idle CPU spikes.
+        } else if self.is_sleeping {
+            if self.settings.keep_visible_win_d {
+                ctx.request_repaint_after(Duration::from_secs(3));
+            }
+            // Otherwise wait purely for OS/tray events (0.0% idle CPU).
+        } else if self.settings.sleep_when_idle {
+            let sleep_after = Duration::from_secs(self.settings.sleep_after_secs as u64);
+            let elapsed = self.last_active_time.elapsed();
+            if elapsed < sleep_after {
+                // Single wakeup right when it's time to sleep & trim RAM.
+                ctx.request_repaint_after(sleep_after - elapsed + Duration::from_millis(50));
+            }
         }
     }
 }
@@ -3526,7 +3623,7 @@ impl SearchifyApp {
             ),
             (
                 "Typing animation & color",
-                "Wave Pulse, Keystroke Spark, Smooth Caret, position, glow",
+                "Wave Pulse, Keystroke Spark, Smooth Caret (may increase CPU & RAM usage while in use)",
                 SettingsTab::Animations,
             ),
             (
@@ -3709,22 +3806,6 @@ impl SearchifyApp {
 
             card_divider(ui);
 
-            ui.label(
-                RichText::new("GitHub repository (username/repo or full URL)")
-                    .size(12.5)
-                    .color(TEXT_MUTED),
-            );
-            ui.add_space(2.0);
-            if styled_text_input(
-                ui,
-                &mut self.settings.github_repo,
-                "e.g. yourname/searchify",
-            ) {
-                *changed = true;
-            }
-
-            card_divider(ui);
-
             let phase = self.update_state.phase();
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
@@ -3780,7 +3861,7 @@ impl SearchifyApp {
                         if secondary_button(ui, "Check Now").clicked() {
                             updater::spawn_check(
                                 self.update_state.clone(),
-                                self.settings.github_repo.clone(),
+                                DEFAULT_GITHUB_REPO.to_string(),
                                 self.settings.auto_install_updates,
                                 false,
                             );
@@ -4588,7 +4669,7 @@ impl SearchifyApp {
         settings_card(ui, |ui| {
             setting_toggle_row(
                 ui,
-                "Enable typing animation",
+                "Enable typing animation (may increase CPU and RAM usage in use)",
                 Some("Adds fluid reactive motion and glow as you type in the search bar."),
                 &mut self.settings.typing_anim_enabled,
                 |_| *changed = true,
@@ -4907,14 +4988,12 @@ impl SearchifyApp {
                             let launch = self.settings.launch_at_login;
                             let fast = self.settings.fast_startup;
                             let admin = self.settings.admin_startup_priority;
-                            let repo = self.settings.github_repo.clone();
                             let auto_u = self.settings.auto_update;
                             let auto_i = self.settings.auto_install_updates;
                             self.settings = Settings::default();
                             self.settings.launch_at_login = launch;
                             self.settings.fast_startup = fast;
                             self.settings.admin_startup_priority = admin;
-                            self.settings.github_repo = repo;
                             self.settings.auto_update = auto_u;
                             self.settings.auto_install_updates = auto_i;
                             self.confirm_reset = false;
@@ -5055,9 +5134,11 @@ fn setting_toggle_row(
 ) {
     let mut toggled = false;
     ui.horizontal(|ui| {
+        let text_w = (ui.available_width() - 52.0).max(100.0);
         ui.vertical(|ui| {
+            ui.set_max_width(text_w);
             ui.spacing_mut().item_spacing.y = 2.0;
-            ui.label(RichText::new(label).size(13.5).color(TEXT_PRIMARY));
+            ui.add(egui::Label::new(RichText::new(label).size(13.5).color(TEXT_PRIMARY)).wrap());
             if let Some(sub) = subtitle {
                 ui.add(egui::Label::new(RichText::new(sub).size(11.5).color(TEXT_MUTED)).wrap());
             }
