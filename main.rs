@@ -17,6 +17,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 const APP_NAME: &str = "Searchify";
 const APP_VERSION: &str = "1.3.0";
 const APP_VERSION_LABEL: &str = "v1.3";
@@ -559,7 +564,11 @@ mod win32 {
         pub fn SetTextColor(hdc: HDC, color: u32) -> u32;
         pub fn SetBkColor(hdc: HDC, color: u32) -> u32;
         pub fn SetBkMode(hdc: HDC, mode: i32) -> i32;
+        pub fn CreateRoundRectRgn(x1: i32, y1: i32, x2: i32, y2: i32, w: i32, h: i32) -> HANDLE;
+        pub fn CombineRgn(hrgn_dst: HANDLE, hrgn_src1: HANDLE, hrgn_src2: HANDLE, i_mode: i32) -> i32;
     }
+
+    pub const RGN_OR: i32 = 2;
 
     #[link(name = "kernel32")]
     extern "system" {
@@ -1071,6 +1080,33 @@ impl ThemePreset {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum AppearanceStyle {
+    Classic,
+    LiquidGlass,
+}
+impl AppearanceStyle {
+    const ALL: [AppearanceStyle; 2] = [AppearanceStyle::Classic, AppearanceStyle::LiquidGlass];
+    fn id(self) -> &'static str {
+        match self {
+            AppearanceStyle::Classic => "classic",
+            AppearanceStyle::LiquidGlass => "liquid_glass",
+        }
+    }
+    fn from_id(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "liquid_glass" | "liquidglass" | "glass" => AppearanceStyle::LiquidGlass,
+            _ => AppearanceStyle::Classic,
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            AppearanceStyle::Classic => "Classic",
+            AppearanceStyle::LiquidGlass => "Liquid Glass",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum WindowLayer {
     DesktopOnly,
     Normal,
@@ -1284,6 +1320,10 @@ struct Settings {
     use_custom_label: bool,
     custom_label: String,
 
+    appearance_style: AppearanceStyle,
+    blur_enabled: bool,
+    blur_intensity: f32,
+
     theme_preset: ThemePreset,
     custom_bg: u32,
     custom_text: u32,
@@ -1360,6 +1400,9 @@ impl Default for Settings {
             custom_engine_url: "https://duckduckgo.com/?q={query}".to_string(),
             use_custom_label: false,
             custom_label: String::new(),
+            appearance_style: AppearanceStyle::Classic,
+            blur_enabled: false,
+            blur_intensity: 0.65,
             theme_preset: ThemePreset::DarkCharcoal,
             custom_bg: rgb(28, 28, 30),
             custom_text: rgb(242, 242, 247),
@@ -1454,6 +1497,7 @@ impl Settings {
         self.anim_speed = self.anim_speed.clamp(0.4, 2.2);
         self.typing_bar_thickness = self.typing_bar_thickness.clamp(1.0, 5.0);
         self.typing_glow_intensity = self.typing_glow_intensity.clamp(0.0, 1.0);
+        self.blur_intensity = self.blur_intensity.clamp(0.0, 1.0);
         self.idle_opacity_mult = self.idle_opacity_mult.clamp(0.25, 1.0);
         if self.pos_dpi_scale <= 0.1 {
             self.pos_dpi_scale = 1.0;
@@ -1474,6 +1518,27 @@ fn config_path() -> PathBuf {
 }
 fn legacy_json_path() -> PathBuf {
     exe_dir().join("settings.json")
+}
+fn log_path() -> PathBuf {
+    exe_dir().join("searchify.log")
+}
+fn log_diag(msg: &str) {
+    let p = log_path();
+    let truncate = fs::metadata(&p).map(|m| m.len() > 65_536).unwrap_or(false);
+    let mut opts = fs::OpenOptions::new();
+    opts.create(true).write(true);
+    if truncate {
+        opts.truncate(true);
+    } else {
+        opts.append(true);
+    }
+    if let Ok(mut f) = opts.open(&p) {
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let _ = writeln!(f, "[{}] {}", secs, msg);
+    }
 }
 
 fn parse_bool(v: &str) -> bool {
@@ -1497,6 +1562,9 @@ fn apply_kv(s: &mut Settings, k: &str, v: &str) {
         "custom_engine_url" => s.custom_engine_url = v.to_string(),
         "use_custom_label" => s.use_custom_label = parse_bool(v),
         "custom_label" => s.custom_label = v.to_string(),
+        "appearance_style" => s.appearance_style = AppearanceStyle::from_id(v),
+        "blur_enabled" => s.blur_enabled = parse_bool(v),
+        "blur_intensity" => { if let Ok(x) = v.parse() { s.blur_intensity = x; } }
         "theme_preset" => s.theme_preset = ThemePreset::from_id(v),
         "custom_bg" => { if let Some(c) = parse_hex_rgb(v) { s.custom_bg = c; } }
         "custom_text" => { if let Some(c) = parse_hex_rgb(v) { s.custom_text = c; } }
@@ -1683,6 +1751,7 @@ fn save_settings(s: &Settings) {
         &mut out,
         format_args!(
             "engine={}\ncustom_engine_url={}\nuse_custom_label={}\ncustom_label={}\n\
+appearance_style={}\nblur_enabled={}\nblur_intensity={:.2}\n\
 theme_preset={}\ncustom_bg={}\ncustom_text={}\ncustom_hint={}\ncustom_border={}\n\
 accent_color={}\ntint_icons_accent={}\ntext_align={}\nfont_choice={}\n\
 show_clear_button={}\nshow_enter_hint={}\nidle_opacity_mult={:.2}\n\
@@ -1702,6 +1771,9 @@ search_results_enabled={}\nresults_apps={}\nresults_files={}\nresults_settings={
             s.custom_engine_url.replace(['\r', '\n'], ""),
             b(s.use_custom_label),
             s.custom_label.replace(['\r', '\n'], ""),
+            s.appearance_style.id(),
+            b(s.blur_enabled),
+            s.blur_intensity,
             s.theme_preset.id(),
             fmt_hex_rgb(s.custom_bg),
             fmt_hex_rgb(s.custom_text),
@@ -1884,11 +1956,16 @@ mod win_startup {
     }
 
     fn delete_task(name: &str) {
-        let _ = Command::new("schtasks")
-            .args(["/Delete", "/TN", name, "/F"])
+        let mut cmd = Command::new("schtasks");
+        cmd.args(["/Delete", "/TN", name, "/F"])
+            .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        if let Err(e) = cmd.status() {
+            log_diag(&format!("schtasks delete '{}' skipped/failed: {}", name, e));
+        }
     }
 
     pub fn apply(enabled: bool, fast_startup: bool, admin_priority: bool) -> (bool, String) {
@@ -2041,18 +2118,28 @@ mod updater {
             return Err("Blocked non-GitHub download URL.".to_string());
         }
         let tmp = exe_dir().join("searchify_update.tmp");
-        let status = Command::new("curl.exe")
-            .args(["-fSL", "--max-time", "60", "-A", "Searchify-Updater", "-o", &tmp.to_string_lossy(), url])
+        let mut cmd = Command::new("curl.exe");
+        cmd.args(["-fSL", "--max-time", "60", "-A", "Searchify-Updater", "-o", &tmp.to_string_lossy(), url])
+            .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let status = cmd
             .status()
-            .map_err(|e| format!("curl.exe failed: {}", e))?;
+            .map_err(|e| {
+                let m = format!("curl.exe failed: {}", e);
+                log_diag(&m);
+                m
+            })?;
         if !status.success() {
+            log_diag("Update download failed from GitHub Releases.");
             return Err("Download failed from GitHub Releases.".to_string());
         }
         let bytes = fs::read(&tmp).map_err(|_| "Could not read downloaded file.".to_string())?;
         if bytes.len() < 4096 || bytes[0] != b'M' || bytes[1] != b'Z' {
             let _ = fs::remove_file(&tmp);
+            log_diag("Update verification failed: downloaded file is not a valid PE executable.");
             return Err("Downloaded file is not a valid Windows .exe.".to_string());
         }
         Ok(tmp)
@@ -2068,11 +2155,25 @@ mod updater {
             }
             state.set_phase(UpdatePhase::Checking);
             let api = format!("https://api.github.com/repos/{}/releases/latest", DEFAULT_GITHUB_REPO);
-            let out = Command::new("curl.exe")
-                .args(["-fsSL", "--max-time", "15", "-H", "Accept: application/vnd.github+json", "-A", "Searchify-Updater", &api])
-                .output();
+            let mut cmd = Command::new("curl.exe");
+            cmd.args(["-fsSL", "--max-time", "15", "-H", "Accept: application/vnd.github+json", "-A", "Searchify-Updater", &api])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null());
+            #[cfg(windows)]
+            cmd.creation_flags(CREATE_NO_WINDOW);
+            let out = cmd.output();
             let text = match out {
                 Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).to_string(),
+                Err(e) => {
+                    log_diag(&format!("Update check spawn failed: {}", e));
+                    state.busy.store(false, Ordering::SeqCst);
+                    if startup_delay {
+                        state.set_phase(UpdatePhase::Idle);
+                    } else {
+                        state.set_phase(UpdatePhase::Error("Could not reach GitHub Releases.".to_string()));
+                    }
+                    return;
+                }
                 _ => {
                     state.busy.store(false, Ordering::SeqCst);
                     if startup_delay {
@@ -2159,12 +2260,18 @@ mod updater {
         );
         let mut f = fs::File::create(&bat).map_err(|e| e.to_string())?;
         f.write_all(script.as_bytes()).map_err(|e| e.to_string())?;
-        Command::new("cmd")
-            .args(["/C", &bat.to_string_lossy()])
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/C", &bat.to_string_lossy()])
+            .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| e.to_string())?;
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.spawn().map_err(|e| {
+            let m = format!("Update apply launch failed: {}", e);
+            log_diag(&m);
+            m
+        })?;
         Ok(())
     }
 }
@@ -2187,6 +2294,7 @@ mod win32_ext {
         pub fn EnableWindow(hwnd: HWND, benable: i32) -> i32;
         pub fn GetFocus() -> HWND;
         pub fn GetClassNameW(hwnd: HWND, lpclassname: *mut u16, nmaxcount: i32) -> i32;
+        pub fn SetWindowRgn(hwnd: HWND, hrgn: super::win32::HANDLE, b_redraw: i32) -> i32;
     }
     pub fn make_font(face: &str, px: i32, weight: i32, cleartype: bool) -> HFONT {
         let mut lf: super::win32::LOGFONTW = unsafe { std::mem::zeroed() };
@@ -2471,6 +2579,202 @@ impl Canvas {
                     let a = (fall * opacity.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
                     blend_premul_px(&mut buf[row + px as usize], col, a);
                 }
+            }
+        }
+    }
+
+    /// Apple-style Liquid Glass layered optical surface (pure SDF math, zero extra RAM/shaders).
+    /// Renders multi-stop refractive body, soft curved caustic sheen, internal bounce,
+    /// inner depth halo, and directional Fresnel specular edge without harsh flat lines.
+    fn fill_liquid_glass_panel(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        r: f32,
+        dpi: f32,
+        base_col: u32,
+        opacity: f32,
+        blur_enabled: bool,
+        blur_intensity: f32,
+        focus_t: f32,
+        accent: u32,
+    ) {
+        if w <= 1.0 || h <= 1.0 {
+            return;
+        }
+        let op = opacity.clamp(0.05, 1.0);
+        let bi = blur_intensity.clamp(0.0, 1.0);
+        let lum = (0.2126 * rr(base_col) as f32 + 0.7152 * gg(base_col) as f32 + 0.0722 * bb(base_col) as f32) / 255.0;
+        let is_light = lum > 0.55;
+
+        let body_alpha = if blur_enabled {
+            if is_light {
+                (0.32 + 0.28 * bi) * (0.45 + 0.55 * op)
+            } else {
+                (0.24 + 0.26 * bi) * (0.42 + 0.58 * op)
+            }
+        } else if is_light {
+            (0.60 + 0.26 * op).clamp(0.48, 0.90)
+        } else {
+            (0.54 + 0.28 * op).clamp(0.44, 0.88)
+        };
+
+        let top_tint = if is_light {
+            lerp_rgb(base_col, rgb(255, 255, 255), 0.38)
+        } else {
+            lerp_rgb(base_col, rgb(208, 224, 248), 0.14)
+        };
+        let bot_tint = if is_light {
+            lerp_rgb(base_col, rgb(214, 222, 236), 0.18)
+        } else {
+            lerp_rgb(base_col, rgb(8, 10, 16), 0.24)
+        };
+        let rim_base_col = if focus_t > 0.01 {
+            lerp_rgb(rgb(255, 255, 255), accent, focus_t * 0.42)
+        } else if is_light {
+            rgb(255, 255, 255)
+        } else {
+            rgb(236, 244, 255)
+        };
+        let sep_col = if is_light { rgb(20, 24, 34) } else { rgb(0, 0, 0) };
+
+        let x0 = (x - 1.5).floor().max(0.0) as i32;
+        let y0 = (y - 1.5).floor().max(0.0) as i32;
+        let x1 = (x + w + 1.5).ceil().min(self.w as f32) as i32;
+        let y1 = (y + h + 1.5).ceil().min(self.h as f32) as i32;
+        let hw = w * 0.5;
+        let hh = h * 0.5;
+        let cr = r.min(hw.min(hh)).max(0.0);
+        let ix = (hw - cr).max(0.0);
+        let iy = (hh - cr).max(0.0);
+        let cx = x + hw;
+        let cy = y + hh;
+        let inv_w = 1.0 / w.max(1.0);
+        let inv_h = 1.0 / h.max(1.0);
+        let halo_inv = 1.0 / (5.5 * dpi).max(2.0);
+        let rim_inv = 1.0 / (0.92 * dpi).max(0.75);
+        let spec_peak = if is_light { 0.66 } else { 0.34 + focus_t * 0.14 };
+        let sheen_peak = if is_light { 0.22 } else { 0.105 };
+        let bounce_peak = if is_light { 0.095 } else { 0.048 };
+        let halo_peak = if is_light { 0.10 } else { 0.055 };
+        let outer_hair = if is_light { 0.12 } else { 0.18 };
+        let stride = self.w as usize;
+        let buf = self.pixels_mut();
+
+        for py in y0..y1 {
+            let row = (py as usize) * stride;
+            let fy = py as f32 + 0.5;
+            let dy = fy - cy;
+            let v = ((fy - y) * inv_h).clamp(0.0, 1.0);
+            let body_col = lerp_rgb(top_tint, bot_tint, v);
+            let v_top = (1.0 - v).powf(2.6);
+            let v_bot = v.powf(3.6);
+            for px in x0..x1 {
+                let fx = px as f32 + 0.5;
+                let dx = fx - cx;
+                let d = sd_round_box(dx, dy, hw, hh, cr);
+                if d >= 0.75 {
+                    continue;
+                }
+                let cov = (0.5 - d).clamp(0.0, 1.0);
+                let dst = &mut buf[row + px as usize];
+
+                // 1. Multi-stop translucent glass body
+                let ba = (cov * body_alpha * 255.0 + 0.5) as u8;
+                blend_premul_px(dst, body_col, ba);
+
+                // 2. Soft curved caustic sheen & bottom internal bounce
+                let u = ((fx - x) * inv_w).clamp(0.0, 1.0);
+                let h_dome = (1.0 - ((u - 0.5) * 1.65).powi(2)).max(0.0);
+                let edge = (-d).max(0.0);
+                let light_a = (h_dome * v_top * sheen_peak
+                    + h_dome.sqrt() * v_bot * bounce_peak
+                    + (-edge * halo_inv).exp() * halo_peak)
+                    * op
+                    * cov;
+                if light_a > 0.002 {
+                    blend_premul_px(dst, rgb(245, 250, 255), (light_a.min(0.45) * 255.0 + 0.5) as u8);
+                }
+
+                // 3. Directional Fresnel specular edge (delicate top-left & subtle bottom-right)
+                if edge < 3.6 * dpi {
+                    let gx = dx - dx.clamp(-ix, ix);
+                    let gy = dy - dy.clamp(-iy, iy);
+                    let gl = (gx * gx + gy * gy).sqrt();
+                    let (nx, ny) = if gl > 0.001 {
+                        (gx / gl, gy / gl)
+                    } else if dy < 0.0 {
+                        (0.0, -1.0)
+                    } else {
+                        (0.0, 1.0)
+                    };
+                    let s1 = (nx * -0.32 + ny * -0.95).max(0.0).powf(2.15);
+                    let s2 = (nx * 0.28 + ny * 0.96).max(0.0).powf(3.0) * 0.50;
+                    let base_rim = 0.20 + (s1 + s2) * 0.80;
+                    let rim_band = (-edge * rim_inv).exp();
+                    let ra = rim_band * base_rim * spec_peak * cov * (0.65 + 0.35 * op);
+                    if ra > 0.003 {
+                        blend_premul_px(dst, rim_base_col, (ra.min(0.88) * 255.0 + 0.5) as u8);
+                    }
+                    // Faint crisp dark separation hairline on very outer edge
+                    if edge < 0.95 * dpi {
+                        let ha = (1.0 - edge / (0.95 * dpi).max(0.5)) * outer_hair * cov * op;
+                        if ha > 0.003 {
+                            blend_premul_px(dst, sep_col, (ha * 255.0 + 0.5) as u8);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ambient soft gradient wallpaper rendered solely inside Settings preview card
+    /// when Liquid Glass or Background Blur is active so users see optical depth immediately.
+    fn draw_glass_preview_backdrop(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, blur_enabled: bool, blur_intensity: f32, accent: u32) {
+        let x0 = x.floor().max(0.0) as i32;
+        let y0 = y.floor().max(0.0) as i32;
+        let x1 = (x + w).ceil().min(self.w as f32) as i32;
+        let y1 = (y + h).ceil().min(self.h as f32) as i32;
+        let hw = w * 0.5;
+        let hh = h * 0.5;
+        let cx = x + hw;
+        let cy = y + hh;
+        let cr = r.min(hw.min(hh)).max(0.0);
+        let spread = if blur_enabled { 0.42 + blur_intensity * 0.38 } else { 0.16 };
+        let c1 = lerp_rgb(rgb(24, 62, 138), accent, 0.35);
+        let c2 = rgb(118, 46, 138);
+        let c3 = rgb(24, 132, 126);
+        let stride = self.w as usize;
+        let buf = self.pixels_mut();
+        for py in y0..y1 {
+            let row = (py as usize) * stride;
+            let fy = py as f32 + 0.5;
+            let v = ((fy - y) / h.max(1.0)).clamp(0.0, 1.0);
+            for px in x0..x1 {
+                let fx = px as f32 + 0.5;
+                let d = sd_round_box(fx - cx, fy - cy, hw, hh, cr);
+                if d >= 0.5 {
+                    continue;
+                }
+                let cov = (0.5 - d).clamp(0.0, 1.0);
+                let u = ((fx - x) / w.max(1.0)).clamp(0.0, 1.0);
+                let mut col = lerp_rgb(rgb(18, 22, 32), rgb(30, 26, 42), u);
+                let g1 = (-((u - 0.22).powi(2) / (spread * 0.35) + (v - 0.32).powi(2) / (spread * 0.9))).exp();
+                let g2 = (-((u - 0.78).powi(2) / (spread * 0.40) + (v - 0.62).powi(2) / (spread * 0.85))).exp();
+                let g3 = (-((u - 0.52).powi(2) / (spread * 0.32) + (v - 0.78).powi(2) / (spread * 0.80))).exp();
+                col = lerp_rgb(col, c1, g1 * 0.82);
+                col = lerp_rgb(col, c2, g2 * 0.72);
+                col = lerp_rgb(col, c3, g3 * 0.60);
+                if !blur_enabled {
+                    // Subtle sharp diagonal bands to visibly contrast blur OFF vs blur ON
+                    let band = ((u * 14.0 + v * 4.0).sin() * 0.5 + 0.5);
+                    if band > 0.72 {
+                        col = lerp_rgb(col, rgb(255, 255, 255), 0.10);
+                    }
+                }
+                blend_premul_px(&mut buf[row + px as usize], col, (cov * 255.0 + 0.5) as u8);
             }
         }
     }
@@ -3023,6 +3327,164 @@ fn configure_dwm_settings_dark(hwnd: HWND) {
     }
 }
 
+// ---- Native Windows GPU Compositor Blur (Lazy SetWindowCompositionAttribute + Rounded HRGN) ----
+
+mod compositor {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    const WCA_ACCENT_POLICY: u32 = 19;
+    const ACCENT_DISABLED: u32 = 0;
+    const ACCENT_ENABLE_BLURBEHIND: u32 = 3;
+    const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
+
+    #[repr(C)]
+    struct AccentPolicy {
+        accent_state: u32,
+        accent_flags: u32,
+        gradient_color: u32, // 0xAABBGGRR
+        animation_id: u32,
+    }
+
+    #[repr(C)]
+    struct WindowCompositionAttribData {
+        attrib: u32,
+        pv_data: *mut c_void,
+        cb_data: usize,
+    }
+
+    type SetWcaFn = unsafe extern "system" fn(HWND, *mut WindowCompositionAttribData) -> i32;
+
+    static SWCA_PTR: AtomicUsize = AtomicUsize::new(0);
+    static SWCA_PROBED: AtomicBool = AtomicBool::new(false);
+    static ACRYLIC_FALLBACK_LOGGED: AtomicBool = AtomicBool::new(false);
+
+    fn get_swca() -> Option<SetWcaFn> {
+        if !SWCA_PROBED.load(Ordering::Acquire) {
+            unsafe {
+                let m = LoadLibraryA(b"user32.dll\0".as_ptr());
+                if m != 0 {
+                    let p = GetProcAddress(m, b"SetWindowCompositionAttribute\0".as_ptr());
+                    if p != 0 {
+                        SWCA_PTR.store(p, Ordering::Release);
+                    }
+                }
+            }
+            SWCA_PROBED.store(true, Ordering::Release);
+            if SWCA_PTR.load(Ordering::Acquire) == 0 {
+                log_diag("SetWindowCompositionAttribute unavailable; background blur disabled gracefully.");
+            }
+        }
+        let p = SWCA_PTR.load(Ordering::Acquire);
+        if p == 0 {
+            None
+        } else {
+            Some(unsafe { std::mem::transmute::<usize, SetWcaFn>(p) })
+        }
+    }
+
+    fn make_acrylic_tint(base_col: u32, intensity: f32) -> u32 {
+        let t = intensity.clamp(0.0, 1.0);
+        let lum = (0.2126 * rr(base_col) as f32 + 0.7152 * gg(base_col) as f32 + 0.0722 * bb(base_col) as f32) / 255.0;
+        // Keep alpha >= 0x04 and <= 0x6E (Windows Acrylic rejects 0 and looks opaque near 255)
+        let alpha = if lum > 0.55 {
+            (14.0 + t * 82.0).round() as u32
+        } else {
+            (8.0 + t * 68.0).round() as u32
+        }
+        .clamp(4, 110);
+        (alpha << 24) | ((bb(base_col) as u32) << 16) | ((gg(base_col) as u32) << 8) | (rr(base_col) as u32)
+    }
+
+    pub fn apply_backdrop_blur(hwnd: HWND, enabled: bool, intensity: f32, base_col: u32) {
+        if hwnd == 0 {
+            return;
+        }
+        let Some(swca) = get_swca() else {
+            return;
+        };
+        if !enabled {
+            let mut pol = AccentPolicy {
+                accent_state: ACCENT_DISABLED,
+                accent_flags: 0,
+                gradient_color: 0,
+                animation_id: 0,
+            };
+            let mut data = WindowCompositionAttribData {
+                attrib: WCA_ACCENT_POLICY,
+                pv_data: &mut pol as *mut AccentPolicy as *mut c_void,
+                cb_data: size_of::<AccentPolicy>(),
+            };
+            unsafe {
+                let _ = swca(hwnd, &mut data);
+            }
+            return;
+        }
+
+        let tint = make_acrylic_tint(base_col, intensity);
+        let mut pol = AccentPolicy {
+            accent_state: ACCENT_ENABLE_ACRYLICBLURBEHIND,
+            accent_flags: 0,
+            gradient_color: tint,
+            animation_id: 0,
+        };
+        let mut data = WindowCompositionAttribData {
+            attrib: WCA_ACCENT_POLICY,
+            pv_data: &mut pol as *mut AccentPolicy as *mut c_void,
+            cb_data: size_of::<AccentPolicy>(),
+        };
+        let ok = unsafe { swca(hwnd, &mut data) };
+        if ok == 0 {
+            if !ACRYLIC_FALLBACK_LOGGED.swap(true, Ordering::Relaxed) {
+                log_diag("Acrylic blur unsupported; falling back to ACCENT_ENABLE_BLURBEHIND.");
+            }
+            pol.accent_state = ACCENT_ENABLE_BLURBEHIND;
+            pol.gradient_color = 0;
+            unsafe {
+                let _ = swca(hwnd, &mut data);
+            }
+        }
+    }
+
+    pub fn apply_rounded_rgn(
+        hwnd: HWND,
+        enabled: bool,
+        pill: (i32, i32, i32, i32, i32), // x, y, w, h, radius
+        dropdown: Option<(i32, i32, i32, i32, i32)>,
+    ) {
+        if hwnd == 0 {
+            return;
+        }
+        unsafe {
+            if !enabled {
+                let _ = win32_ext::SetWindowRgn(hwnd, 0, 0);
+                return;
+            }
+            let (px, py, pw, ph, pr) = pill;
+            let pd = (pr * 2).clamp(0, pw.min(ph));
+            let r1 = CreateRoundRectRgn(px, py, px + pw + 1, py + ph + 1, pd, pd);
+            if r1 == 0 {
+                return;
+            }
+            let final_rgn = if let Some((dx, dy, dw, dh, dr)) = dropdown {
+                let dd = (dr * 2).clamp(0, dw.min(dh));
+                let r2 = CreateRoundRectRgn(dx, dy, dx + dw + 1, dy + dh + 1, dd, dd);
+                if r2 != 0 {
+                    let _ = CombineRgn(r1, r1, r2, RGN_OR);
+                    let _ = DeleteObject(r2);
+                }
+                r1
+            } else {
+                r1
+            };
+            // On success, Windows owns final_rgn and deletes it automatically.
+            if win32_ext::SetWindowRgn(hwnd, final_rgn, 0) == 0 {
+                let _ = DeleteObject(final_rgn);
+            }
+        }
+    }
+}
+
 extern "system" fn find_shelldll_enum(hwnd: HWND, lparam: LPARAM) -> i32 {
     unsafe {
         let shell_cls = to_wide("SHELLDLL_DefView");
@@ -3196,6 +3658,7 @@ enum HitKind {
     SelectTypingPos(TypingBarPos),
     SelectFont(FontChoice),
     SelectAlign(TextAlign),
+    SelectAppearance(AppearanceStyle),
     PickColor(ColorId),
     SetAccentSwatch(u32),
     SetTypingSwatch(u32),
@@ -3237,6 +3700,7 @@ enum ToggleId {
     ResultsFiles,
     ResultsSettings,
     ResultsWeb,
+    BlurEnabled,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -3263,6 +3727,7 @@ enum SliderId {
     TypingThickness,
     TypingGlow,
     SleepAfterSecs,
+    BlurIntensity,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -3442,10 +3907,15 @@ struct App {
     typing_sparks: [(f32, Option<Instant>); 8],
     typing_spark_idx: usize,
 
+    // Cached compositor blur key (avoids redundant DWM calls when idle)
+    widget_blur_key: (bool, u8, u32, i32, i32, i32, i32, i32, i32, i32, i32),
+    menu_blur_key: (bool, u8, u32, i32, i32),
+
     // Tray & rounded popup menu
     tray_added: bool,
     menu_hwnd: HWND,
     menu_canvas: Canvas,
+    menu_scratch: Canvas,
     menu_font: HFONT,
     menu_font_sm: HFONT,
     menu_dpi: f32,
@@ -3552,9 +4022,12 @@ impl App {
             typing_phase: 0.0,
             typing_sparks: [(0.0, None); 8],
             typing_spark_idx: 0,
+            widget_blur_key: (false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+            menu_blur_key: (false, 0, 0, 0, 0),
             tray_added: false,
             menu_hwnd: 0,
             menu_canvas: Canvas::empty(),
+            menu_scratch: Canvas::empty(),
             menu_font: 0,
             menu_font_sm: 0,
             menu_dpi: 1.0,
@@ -3852,20 +4325,39 @@ impl App {
             self.widget_canvas.fill_round_rect_glow(px, py, fw, fh, r, 10.0 * dpi, accent, glow_a);
         }
 
-        // Main pill body — NO top white highlight line (permanently removed for OLED Dark!)
-        self.widget_canvas.fill_round_rect(px, py, fw, fh, r, bg_col, base_op);
-
-        // Optional crisp border
-        if self.settings.show_border {
-            let bw = (self.settings.border_width * dpi).max(0.75);
-            let bcol = if focus_t > 0.01 {
-                lerp_rgb(border_col, accent, focus_t * 0.72)
-            } else if hover_t > 0.01 {
-                lerp_rgb(border_col, accent, hover_t * 0.30)
-            } else {
-                border_col
-            };
-            self.widget_canvas.stroke_round_rect(px, py, fw, fh, r, bw, bcol, (base_op + 0.12).min(1.0));
+        // Main pill body: Classic keeps zero top white line; Liquid Glass renders layered optical glass
+        if self.settings.appearance_style == AppearanceStyle::LiquidGlass {
+            self.widget_canvas.fill_liquid_glass_panel(
+                px,
+                py,
+                fw,
+                fh,
+                r,
+                dpi,
+                bg_col,
+                base_op,
+                self.settings.blur_enabled,
+                self.settings.blur_intensity,
+                focus_t,
+                accent,
+            );
+            if self.settings.show_border && focus_t > 0.01 {
+                let bw = (self.settings.border_width * dpi * 0.7).max(0.75);
+                self.widget_canvas.stroke_round_rect(px, py, fw, fh, r, bw, accent, (focus_t * 0.45 * eff_idle).min(0.6));
+            }
+        } else {
+            self.widget_canvas.fill_round_rect(px, py, fw, fh, r, bg_col, base_op);
+            if self.settings.show_border {
+                let bw = (self.settings.border_width * dpi).max(0.75);
+                let bcol = if focus_t > 0.01 {
+                    lerp_rgb(border_col, accent, focus_t * 0.72)
+                } else if hover_t > 0.01 {
+                    lerp_rgb(border_col, accent, hover_t * 0.30)
+                } else {
+                    border_col
+                };
+                self.widget_canvas.stroke_round_rect(px, py, fw, fh, r, bw, bcol, (base_op + 0.12).min(1.0));
+            }
         }
 
         // Layout inside pill
@@ -4138,16 +4630,41 @@ impl App {
 
         // Optional inline Search Results dropdown (zero cost when disabled or empty)
         self.result_rects.clear();
+        let mut dd_blur_rect: Option<(i32, i32, i32, i32, i32)> = None;
         if show_dd {
             let panel_y = py + fh + dd_gap;
             let panel_r = (self.settings.corner_radius * dpi * 0.55).clamp(8.0 * dpi, 16.0 * dpi);
+            dd_blur_rect = Some((
+                px.round() as i32,
+                panel_y.round() as i32,
+                fw.round() as i32,
+                dd_panel_h.round() as i32,
+                panel_r.round() as i32,
+            ));
             let panel_op = (self.settings.opacity as f32 / 255.0).max(0.86).min(1.0);
-            self.widget_canvas.fill_round_rect(px, panel_y, fw, dd_panel_h, panel_r, bg_col, panel_op);
-            if self.settings.show_border {
-                let bw = (self.settings.border_width * dpi).max(0.75);
-                self.widget_canvas.stroke_round_rect(px, panel_y, fw, dd_panel_h, panel_r, bw, border_col, (panel_op + 0.08).min(1.0));
+            if self.settings.appearance_style == AppearanceStyle::LiquidGlass {
+                self.widget_canvas.fill_liquid_glass_panel(
+                    px,
+                    panel_y,
+                    fw,
+                    dd_panel_h,
+                    panel_r,
+                    dpi,
+                    bg_col,
+                    panel_op,
+                    self.settings.blur_enabled,
+                    self.settings.blur_intensity,
+                    focus_t * 0.35,
+                    accent,
+                );
             } else {
-                self.widget_canvas.stroke_round_rect(px, panel_y, fw, dd_panel_h, panel_r, 0.75, border_col, 0.42);
+                self.widget_canvas.fill_round_rect(px, panel_y, fw, dd_panel_h, panel_r, bg_col, panel_op);
+                if self.settings.show_border {
+                    let bw = (self.settings.border_width * dpi).max(0.75);
+                    self.widget_canvas.stroke_round_rect(px, panel_y, fw, dd_panel_h, panel_r, bw, border_col, (panel_op + 0.08).min(1.0));
+                } else {
+                    self.widget_canvas.stroke_round_rect(px, panel_y, fw, dd_panel_h, panel_r, 0.75, border_col, 0.42);
+                }
             }
 
             let row_w = (fw - dd_pad * 2.0).max(20.0);
@@ -4273,6 +4790,34 @@ impl App {
                 ULW_ALPHA,
             );
             ReleaseDC(0, screen_dc);
+        }
+
+        // Sync GPU-compositor blur & rounded clip region ONLY when blur settings or geometry changed
+        let bi_q = (self.settings.blur_intensity * 100.0).round() as u8;
+        let p_rect = (px.round() as i32, py.round() as i32, pw, ph, r.round() as i32);
+        let d_rect = dd_blur_rect.unwrap_or((0, 0, 0, 0, 0));
+        let key = (
+            self.settings.blur_enabled,
+            bi_q,
+            bg_col,
+            p_rect.0,
+            p_rect.1,
+            p_rect.2,
+            p_rect.3,
+            p_rect.4,
+            d_rect.1,
+            d_rect.3,
+            d_rect.4,
+        );
+        if key != self.widget_blur_key {
+            let prev_on = self.widget_blur_key.0;
+            let prev_bi = self.widget_blur_key.1;
+            let prev_bg = self.widget_blur_key.2;
+            self.widget_blur_key = key;
+            compositor::apply_rounded_rgn(self.widget_hwnd, self.settings.blur_enabled, p_rect, dd_blur_rect);
+            if self.settings.blur_enabled != prev_on || bi_q != prev_bi || bg_col != prev_bg {
+                compositor::apply_backdrop_blur(self.widget_hwnd, self.settings.blur_enabled, self.settings.blur_intensity, bg_col);
+            }
         }
     }
 
@@ -4505,7 +5050,7 @@ impl App {
             let title = to_wide("Searchify Menu");
             self.menu_hwnd = unsafe {
                 CreateWindowExW(
-                    WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                    WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
                     cls.as_ptr(),
                     title.as_ptr(),
                     WS_POPUP,
@@ -4519,19 +5064,20 @@ impl App {
                     null_mut(),
                 )
             };
-            configure_rounded_menu(self.menu_hwnd);
+            configure_dwm_widget(self.menu_hwnd);
         }
         win32_ext::delete_font(&mut self.menu_font);
         win32_ext::delete_font(&mut self.menu_font_sm);
-        self.menu_font = win32_ext::make_font("Segoe UI", (13.0 * dpi).round() as i32, FW_NORMAL, true);
-        self.menu_font_sm = win32_ext::make_font("Segoe UI", (11.5 * dpi).round() as i32, FW_SEMIBOLD, true);
+        self.menu_font = win32_ext::make_font("Segoe UI", (13.0 * dpi).round() as i32, FW_NORMAL, false);
+        self.menu_font_sm = win32_ext::make_font("Segoe UI", (11.5 * dpi).round() as i32, FW_SEMIBOLD, false);
         self.menu_hover = 1; // Highlight Settings neatly by default
+        self.menu_blur_key = (false, 255, 0, 0, 0);
         unsafe {
             SetWindowPos(self.menu_hwnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW_FLAG);
             ShowWindow(self.menu_hwnd, SW_SHOW);
             SetForegroundWindow(self.menu_hwnd);
-            InvalidateRect(self.menu_hwnd, null(), 0);
         }
+        self.present_tray_menu();
     }
 
     fn close_tray_menu(&mut self) {
@@ -4539,43 +5085,92 @@ impl App {
             unsafe {
                 ShowWindow(self.menu_hwnd, SW_HIDE);
             }
-            // Free menu bitmap immediately to keep idle RAM tiny
+            // Free menu bitmaps immediately to keep idle RAM tiny
             self.menu_canvas.destroy();
+            self.menu_scratch.destroy();
         }
     }
 
-    fn render_tray_menu(&mut self, hdc_dst: HDC) {
+    fn present_tray_menu(&mut self) {
+        if self.menu_hwnd == 0 {
+            return;
+        }
         let dpi = self.menu_dpi;
         let w = (206.0 * dpi).round() as i32;
         let h = (152.0 * dpi).round() as i32;
+        let mr = (10.0 * dpi).round();
         if !self.menu_canvas.ensure(w, h) {
             return;
         }
-        self.menu_canvas.fill_opaque(MENU_BG);
+        self.menu_canvas.clear_transparent();
+
+        let (bg_col, _, _, border_col) = self.settings.colors();
+        let is_glass = self.settings.appearance_style == AppearanceStyle::LiquidGlass;
+        let m_bg = if is_glass { bg_col } else { MENU_BG };
+        if is_glass {
+            self.menu_canvas.fill_liquid_glass_panel(
+                0.0,
+                0.0,
+                w as f32,
+                h as f32,
+                mr,
+                dpi,
+                m_bg,
+                0.94,
+                self.settings.blur_enabled,
+                self.settings.blur_intensity,
+                0.0,
+                self.settings.accent_color,
+            );
+        } else {
+            let m_op = if self.settings.blur_enabled { 0.80 } else { 0.99 };
+            self.menu_canvas.fill_round_rect(0.0, 0.0, w as f32, h as f32, mr, m_bg, m_op);
+            self.menu_canvas.stroke_round_rect(
+                0.0,
+                0.0,
+                w as f32,
+                h as f32,
+                mr,
+                1.0,
+                if self.settings.blur_enabled { border_col } else { rgb(66, 66, 70) },
+                0.9,
+            );
+        }
+
+        let is_light = is_glass && ((0.2126 * rr(m_bg) as f32 + 0.7152 * gg(m_bg) as f32 + 0.0722 * bb(m_bg) as f32) / 255.0) > 0.55;
+        let hdr_col = if is_light { rgb(64, 64, 72) } else { TEXT_MUTED };
+        let ver_col = if is_light { rgb(110, 110, 120) } else { rgb(124, 124, 132) };
+        let txt_col = if is_light { rgb(24, 24, 28) } else { TEXT_PRIMARY };
+        let div_col = if is_light { rgb(0, 0, 0) } else { DIVIDER_COL };
+        let div_op = if is_light { 0.12 } else if is_glass { 0.45 } else { 1.0 };
 
         // Header: Searchify   v1.3
         let pad = (14.0 * dpi).round() as i32;
-        self.menu_canvas.draw_text_opaque(
+        self.menu_canvas.draw_text_alpha(
             pad,
             (8.0 * dpi) as i32,
             w - pad * 2,
             (22.0 * dpi) as i32,
             APP_NAME,
             self.menu_font_sm,
-            TEXT_MUTED,
+            hdr_col,
+            0.95,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+            &mut self.menu_scratch,
         );
-        self.menu_canvas.draw_text_opaque(
+        self.menu_canvas.draw_text_alpha(
             pad,
             (8.0 * dpi) as i32,
             w - pad * 2,
             (22.0 * dpi) as i32,
             APP_VERSION_LABEL,
             self.menu_font_sm,
-            rgb(112, 112, 118),
+            ver_col,
+            0.90,
             0x0002 | DT_VCENTER | DT_SINGLELINE, // DT_RIGHT
+            &mut self.menu_scratch,
         );
-        self.menu_canvas.fill_rect(10.0 * dpi, 34.0 * dpi, w as f32 - 20.0 * dpi, 1.0, DIVIDER_COL, 1.0);
+        self.menu_canvas.fill_rect(10.0 * dpi, 34.0 * dpi, w as f32 - 20.0 * dpi, 1.0, div_col, div_op);
 
         // Row positions: 0=Lock Position, 1=Settings (directly above Quit), divider, 2=Quit
         let row_y = [40.0 * dpi, 74.0 * dpi, 114.0 * dpi];
@@ -4594,18 +5189,18 @@ impl App {
                     w as f32 - 12.0 * dpi,
                     row_h,
                     7.0 * dpi,
-                    ACCENT_BLUE,
-                    1.0,
+                    self.settings.accent_color,
+                    if is_glass { 0.88 } else { 1.0 },
                 );
             }
             let ic_col = if hov {
                 rgb(255, 255, 255)
             } else if i == 0 && self.settings.locked {
-                ACCENT_BLUE
+                self.settings.accent_color
             } else {
-                TEXT_MUTED
+                hdr_col
             };
-            let tx_col = if hov { rgb(255, 255, 255) } else { TEXT_PRIMARY };
+            let tx_col = if hov { rgb(255, 255, 255) } else { txt_col };
             let cx = 22.0 * dpi;
             let cy = y + row_h * 0.5;
             match i {
@@ -4613,7 +5208,7 @@ impl App {
                 1 => self.menu_canvas.icon_gear(cx, cy, 14.5 * dpi, ic_col, 1.0),
                 _ => self.menu_canvas.icon_power(cx, cy, 14.5 * dpi, ic_col, 1.0),
             }
-            self.menu_canvas.draw_text_opaque(
+            self.menu_canvas.draw_text_alpha(
                 (38.0 * dpi) as i32,
                 y.round() as i32,
                 w - (64.0 * dpi) as i32,
@@ -4621,19 +5216,42 @@ impl App {
                 label,
                 self.menu_font,
                 tx_col,
+                0.98,
                 DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                &mut self.menu_scratch,
             );
             if i == 0 && self.settings.locked {
-                let dot_col = if hov { rgb(255, 255, 255) } else { ACCENT_BLUE };
+                let dot_col = if hov { rgb(255, 255, 255) } else { self.settings.accent_color };
                 self.menu_canvas.fill_circle(w as f32 - 18.0 * dpi, cy, 3.2 * dpi, dot_col, 1.0);
             }
             if i == 1 {
-                self.menu_canvas.fill_rect(10.0 * dpi, 109.0 * dpi, w as f32 - 20.0 * dpi, 1.0, DIVIDER_COL, 1.0);
+                self.menu_canvas.fill_rect(10.0 * dpi, 109.0 * dpi, w as f32 - 20.0 * dpi, 1.0, div_col, div_op);
             }
         }
 
         unsafe {
-            BitBlt(hdc_dst, 0, 0, w, h, self.menu_canvas.hdc, 0, 0, SRCCOPY);
+            let mut wr = RECT::default();
+            GetWindowRect(self.menu_hwnd, &mut wr);
+            let dst = POINT { x: wr.left, y: wr.top };
+            let sz = SIZE { cx: w, cy: h };
+            let src = POINT { x: 0, y: 0 };
+            let bf = BLENDFUNCTION {
+                blend_op: AC_SRC_OVER,
+                blend_flags: 0,
+                source_constant_alpha: 255,
+                alpha_format: AC_SRC_ALPHA,
+            };
+            let screen_dc = GetDC(0);
+            let _ = UpdateLayeredWindow(self.menu_hwnd, screen_dc, &dst, &sz, self.menu_canvas.hdc, &src, 0, &bf, ULW_ALPHA);
+            ReleaseDC(0, screen_dc);
+        }
+
+        let bi_q = (self.settings.blur_intensity * 100.0).round() as u8;
+        let mkey = (self.settings.blur_enabled, bi_q, m_bg, w, h);
+        if mkey != self.menu_blur_key {
+            self.menu_blur_key = mkey;
+            compositor::apply_rounded_rgn(self.menu_hwnd, self.settings.blur_enabled, (0, 0, w, h, mr as i32), None);
+            compositor::apply_backdrop_blur(self.menu_hwnd, self.settings.blur_enabled, self.settings.blur_intensity, m_bg);
         }
     }
 
@@ -4659,8 +5277,7 @@ unsafe extern "system" fn menu_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
         WM_ERASEBKGND => 1,
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = zeroed();
-            let hdc = BeginPaint(hwnd, &mut ps);
-            with_app(|app| app.render_tray_menu(hdc));
+            let _ = BeginPaint(hwnd, &mut ps);
             EndPaint(hwnd, &ps);
             0
         }
@@ -4670,7 +5287,7 @@ unsafe extern "system" fn menu_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                 let hit = app.menu_hit_row(y);
                 if hit != app.menu_hover {
                     app.menu_hover = hit;
-                    InvalidateRect(hwnd, null(), 0);
+                    app.present_tray_menu();
                 }
                 let mut tme = TRACKMOUSEEVENT {
                     cb_size: size_of::<TRACKMOUSEEVENT>() as u32,
@@ -4686,7 +5303,7 @@ unsafe extern "system" fn menu_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             with_app(|app| {
                 if app.menu_hover != -1 {
                     app.menu_hover = -1;
-                    InvalidateRect(hwnd, null(), 0);
+                    app.present_tray_menu();
                 }
             });
             0
@@ -5395,6 +6012,10 @@ const SEARCH_INDEX: &[(&str, &str, SettingsTab)] = &[
     ("Files and folders", "Lazy Windows Search API with local fallback", SettingsTab::SearchEngine),
     ("Windows settings", "Quick-open ms-settings pages and Device Manager", SettingsTab::SearchEngine),
     ("Web suggestions", "Optional autocomplete via native WinHTTP", SettingsTab::SearchEngine),
+    ("Appearance style", "Switch between Classic and Apple-style Liquid Glass", SettingsTab::Appearance),
+    ("Liquid Glass", "Translucent layered glass with specular edge highlights", SettingsTab::Appearance),
+    ("Background blur", "Independent GPU-compositor blur behind widget and panels", SettingsTab::Appearance),
+    ("Blur intensity", "Adjust background blur strength when blur is enabled", SettingsTab::Appearance),
     ("Theme preset", "Dark Charcoal, Midnight OLED, Slate, Light, Custom", SettingsTab::Appearance),
     ("Custom colors", "Pick background, text, hint, and border colors", SettingsTab::Appearance),
     ("Accent color", "Highlight color for focus, glow, and controls", SettingsTab::Appearance),
@@ -5479,6 +6100,7 @@ fn slider_norm(s: &Settings, id: SliderId) -> f32 {
         SliderId::TypingThickness => (s.typing_bar_thickness - 1.0) / (5.0 - 1.0),
         SliderId::TypingGlow => s.typing_glow_intensity,
         SliderId::SleepAfterSecs => (s.sleep_after_secs as f32 - 5.0) / (120.0 - 5.0),
+        SliderId::BlurIntensity => s.blur_intensity,
     }
     .clamp(0.0, 1.0)
 }
@@ -5503,6 +6125,7 @@ fn slider_set_norm(s: &mut Settings, id: SliderId, t: f32) {
         SliderId::TypingThickness => s.typing_bar_thickness = ((1.0 + t * 4.0) * 10.0).round() / 10.0,
         SliderId::TypingGlow => s.typing_glow_intensity = (t * 100.0).round() / 100.0,
         SliderId::SleepAfterSecs => s.sleep_after_secs = (5.0 + t * 115.0).round() as u32,
+        SliderId::BlurIntensity => s.blur_intensity = (t * 100.0).round() / 100.0,
     }
 }
 
@@ -5520,6 +6143,7 @@ fn slider_readout(s: &Settings, id: SliderId) -> String {
         SliderId::TypingThickness => format!("{:.1} px", s.typing_bar_thickness),
         SliderId::TypingGlow => format!("{}%", (s.typing_glow_intensity * 100.0).round() as i32),
         SliderId::SleepAfterSecs => format!("{}s", s.sleep_after_secs),
+        SliderId::BlurIntensity => format!("{}%", (s.blur_intensity * 100.0).round() as i32),
     }
 }
 
@@ -5867,6 +6491,9 @@ impl App {
                     ToggleId::ResultsFiles => self.settings.results_files = !self.settings.results_files,
                     ToggleId::ResultsSettings => self.settings.results_settings = !self.settings.results_settings,
                     ToggleId::ResultsWeb => self.settings.results_web = !self.settings.results_web,
+                    ToggleId::BlurEnabled => {
+                        self.settings.blur_enabled = !self.settings.blur_enabled;
+                    }
                 }
                 if apply_startup {
                     let (ok, msg) = win_startup::apply(
@@ -5889,6 +6516,12 @@ impl App {
             }
             HitKind::SelectTheme(t) => {
                 self.settings.theme_preset = t;
+                save_settings(&self.settings);
+                self.render_widget();
+                self.repaint_settings_if_open();
+            }
+            HitKind::SelectAppearance(a) => {
+                self.settings.appearance_style = a;
                 save_settings(&self.settings);
                 self.render_widget();
                 self.repaint_settings_if_open();
@@ -6374,12 +7007,30 @@ impl App {
                 };
             }
 
+            let is_glass_ui = self.settings.appearance_style == AppearanceStyle::LiquidGlass;
             macro_rules! card_bg {
                 ($h:expr) => {{
                     let ch_c = $h;
                     if in_view(y, ch_c) {
-                        self.settings_canvas.fill_round_rect(cx0, y, max_cw, ch_c, card_r, CARD_BG, 1.0);
-                        self.settings_canvas.stroke_round_rect(cx0, y, max_cw, ch_c, card_r, 1.0, CARD_BORDER, 1.0);
+                        if is_glass_ui {
+                            self.settings_canvas.fill_liquid_glass_panel(
+                                cx0,
+                                y,
+                                max_cw,
+                                ch_c,
+                                card_r,
+                                dpi,
+                                rgb(44, 46, 54),
+                                0.88,
+                                false,
+                                self.settings.blur_intensity,
+                                0.0,
+                                accent,
+                            );
+                        } else {
+                            self.settings_canvas.fill_round_rect(cx0, y, max_cw, ch_c, card_r, CARD_BG, 1.0);
+                            self.settings_canvas.stroke_round_rect(cx0, y, max_cw, ch_c, card_r, 1.0, CARD_BORDER, 1.0);
+                        }
                     }
                     y
                 }};
@@ -6683,13 +7334,110 @@ impl App {
                 }
 
                 SettingsTab::Appearance => {
-                    // Live widget preview (NO white top line!)
-                    let prev_h = s(92.0);
+                    // Live widget preview (shows ambient wallpaper depth when Liquid Glass or blur is ON)
+                    let prev_h = s(96.0);
                     let py_card = card_bg!(prev_h);
                     if in_view(py_card, prev_h) {
                         self.draw_settings_preview(cx0, py_card, max_cw, prev_h, false);
                     }
                     y += prev_h + s(18.0);
+
+                    section_hdr!("Appearance Style");
+                    let st_h = s(54.0);
+                    let cy = card_bg!(st_h);
+                    if in_view(cy, st_h) {
+                        let gap = s(8.0);
+                        let cw_s = (max_cw - s(28.0) - gap) * 0.5;
+                        let bh = s(32.0);
+                        let by = cy + (st_h - bh) * 0.5;
+                        for (i, st) in AppearanceStyle::ALL.iter().enumerate() {
+                            chip_btn!(
+                                cx0 + s(14.0) + (cw_s + gap) * i as f32,
+                                by,
+                                cw_s,
+                                bh,
+                                st.label(),
+                                self.settings.appearance_style == *st,
+                                HitKind::SelectAppearance(*st)
+                            );
+                        }
+                    }
+                    y += st_h + s(16.0);
+
+                    section_hdr!("Background Blur");
+                    let cy = card_bg!(row_h * 2.0);
+                    toggle_row!(
+                        cy,
+                        "Background blur",
+                        "Independent GPU-compositor blur via Windows DWM",
+                        self.settings.blur_enabled,
+                        ToggleId::BlurEnabled,
+                        true
+                    );
+                    if in_view(cy + row_h, row_h) {
+                        let ry = cy + row_h;
+                        let on = self.settings.blur_enabled;
+                        let lbl_w = s(134.0).min(max_cw * 0.36);
+                        let val_w = s(64.0);
+                        let tr_x = cx0 + s(14.0) + lbl_w + s(8.0);
+                        let tr_w = (max_cw - s(28.0) - lbl_w - val_w - s(20.0)).max(s(60.0));
+                        let tr_y = ry + row_h * 0.5;
+                        let t = slider_norm(&self.settings, SliderId::BlurIntensity);
+                        self.settings_canvas.draw_text_opaque(
+                            (cx0 + s(14.0)) as i32,
+                            ry as i32,
+                            lbl_w as i32,
+                            row_h as i32,
+                            "Blur intensity",
+                            self.settings_fonts.body,
+                            if on { TEXT_PRIMARY } else { rgb(104, 104, 110) },
+                            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                        );
+                        self.settings_canvas.fill_round_rect(
+                            tr_x,
+                            tr_y - s(2.5),
+                            tr_w,
+                            s(5.0),
+                            s(2.5),
+                            if on { rgb(64, 64, 68) } else { rgb(50, 50, 54) },
+                            1.0,
+                        );
+                        if t > 0.005 {
+                            self.settings_canvas.fill_round_rect(
+                                tr_x,
+                                tr_y - s(2.5),
+                                tr_w * t,
+                                s(5.0),
+                                s(2.5),
+                                if on { accent } else { rgb(78, 78, 84) },
+                                1.0,
+                            );
+                        }
+                        self.settings_canvas.fill_circle(
+                            tr_x + tr_w * t,
+                            tr_y,
+                            s(7.5),
+                            if on { rgb(248, 248, 250) } else { rgb(118, 118, 124) },
+                            1.0,
+                        );
+                        let vx = cx0 + max_cw - s(14.0) - val_w;
+                        self.settings_canvas.fill_round_rect(vx, ry + (row_h - s(24.0)) * 0.5, val_w, s(24.0), s(6.0), INPUT_BG, 1.0);
+                        let rd = slider_readout(&self.settings, SliderId::BlurIntensity);
+                        self.settings_canvas.draw_text_opaque(
+                            vx as i32,
+                            (ry + (row_h - s(24.0)) * 0.5) as i32,
+                            val_w as i32,
+                            s(24.0) as i32,
+                            &rd,
+                            self.settings_fonts.small,
+                            if on { TEXT_PRIMARY } else { rgb(104, 104, 110) },
+                            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                        );
+                        if on {
+                            self.settings_hits.push(HitRect::slider(tr_x - s(8.0), ry, tr_w + s(16.0), row_h, SliderId::BlurIntensity, tr_x, tr_w));
+                        }
+                    }
+                    y += row_h * 2.0 + s(16.0);
 
                     section_hdr!("Theme Preset");
                     let tp_h = s(52.0);
@@ -7062,6 +7810,7 @@ impl App {
         let dpi = self.settings_dpi;
         let (bg_col, text_col, hint_col, border_col) = self.settings.colors();
         let accent = self.settings.accent_color;
+        let is_glass = self.settings.appearance_style == AppearanceStyle::LiquidGlass;
         let pw = (self.settings.width * dpi * 0.85).clamp(180.0 * dpi, w - 36.0 * dpi);
         let ph = (self.settings.height * dpi).clamp(32.0 * dpi, 60.0 * dpi);
         let bounce_y = if animated { self.settings_preview_bounce.value * 4.5 * dpi } else { 0.0 };
@@ -7070,19 +7819,49 @@ impl App {
         let r = (self.settings.corner_radius * dpi).min(ph * 0.5);
         let base_op = self.settings.opacity as f32 / 255.0;
 
+        if is_glass || self.settings.blur_enabled {
+            self.settings_canvas.draw_glass_preview_backdrop(
+                x + 1.0,
+                y + 1.0,
+                w - 2.0,
+                h - 2.0,
+                10.0 * dpi,
+                self.settings.blur_enabled,
+                self.settings.blur_intensity,
+                accent,
+            );
+        }
+
         if self.settings.focus_glow && self.settings_preview_focus {
             self.settings_canvas.fill_round_rect_glow(px, py, pw, ph, r, 8.0 * dpi, accent, 0.22);
         }
-        // NO top white highlight line in preview either!
-        self.settings_canvas.fill_round_rect(px, py, pw, ph, r, bg_col, base_op);
-        if self.settings.show_border {
-            let bw = (self.settings.border_width * dpi).max(0.75);
-            let bcol = if self.settings_preview_focus {
-                lerp_rgb(border_col, accent, 0.55)
-            } else {
-                border_col
-            };
-            self.settings_canvas.stroke_round_rect(px, py, pw, ph, r, bw, bcol, 1.0);
+        if is_glass {
+            self.settings_canvas.fill_liquid_glass_panel(
+                px,
+                py,
+                pw,
+                ph,
+                r,
+                dpi,
+                bg_col,
+                base_op,
+                self.settings.blur_enabled,
+                self.settings.blur_intensity,
+                if self.settings_preview_focus { 0.65 } else { 0.0 },
+                accent,
+            );
+        } else {
+            // Classic style — NO top white highlight line in preview either!
+            self.settings_canvas.fill_round_rect(px, py, pw, ph, r, bg_col, base_op);
+            if self.settings.show_border {
+                let bw = (self.settings.border_width * dpi).max(0.75);
+                let bcol = if self.settings_preview_focus {
+                    lerp_rgb(border_col, accent, 0.55)
+                } else {
+                    border_col
+                };
+                self.settings_canvas.stroke_round_rect(px, py, pw, ph, r, bw, bcol, 1.0);
+            }
         }
 
         let cy = py + ph * 0.5;
