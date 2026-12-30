@@ -18,8 +18,8 @@ use std::{
 };
 
 const APP_NAME: &str = "Searchify";
-const APP_VERSION: &str = "1.2.0";
-const APP_VERSION_LABEL: &str = "v1.2";
+const APP_VERSION: &str = "1.3.0";
+const APP_VERSION_LABEL: &str = "v1.3";
 const DEFAULT_GITHUB_REPO: &str = "kercix1/searchify";
 const WIDGET_CLASS: &str = "SearchifyWidgetClass";
 const SETTINGS_CLASS: &str = "SearchifySettingsClass";
@@ -4553,7 +4553,7 @@ impl App {
         }
         self.menu_canvas.fill_opaque(MENU_BG);
 
-        // Header: Searchify   v1.2
+        // Header: Searchify   v1.3
         let pad = (14.0 * dpi).round() as i32;
         self.menu_canvas.draw_text_opaque(
             pad,
@@ -5424,7 +5424,7 @@ const SEARCH_INDEX: &[(&str, &str, SettingsTab)] = &[
     ("searchify.cfg", "Ultra-light flat config file folder", SettingsTab::Advanced),
     ("Reset position", "Move widget back to default top-center", SettingsTab::Advanced),
     ("Reset defaults", "Restore visual & behavior defaults (keeps startup & updates)", SettingsTab::Advanced),
-    ("About Searchify", "Version v1.2 zero-dependency Win32 build", SettingsTab::Advanced),
+    ("About Searchify", "Version v1.3 zero-dependency Win32 build", SettingsTab::Advanced),
 ];
 
 const ACCENT_SWATCHES: &[u32] = &[
@@ -7099,7 +7099,7 @@ impl App {
             rx -= icon_sz + 8.0 * dpi;
         }
         let sample = if animated && self.settings_preview_typing_t > 0.05 {
-            "searchify v1.2"
+            "searchify v1.3"
         } else {
             self.settings.active_placeholder()
         };
@@ -8171,7 +8171,7 @@ mod search_results {
         let Some(api) = load_winhttp() else {
             return Vec::new();
         };
-        let ua = to_wide("Searchify/1.2");
+        let ua = to_wide("Searchify/1.3");
         let host = to_wide("duckduckgo.com");
         let verb = to_wide("GET");
         let path = to_wide(&format!("/ac/?q={}", url_encode(query)));
