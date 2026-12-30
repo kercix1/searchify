@@ -33,6 +33,7 @@ const OLD_STARTUP_NAME: &str = "DuckDuckGoWidget";
 const WM_APP_TRAY: u32 = 0x8001;
 const WM_APP_UPDATE: u32 = 0x8002;
 const WM_APP_FOCUS_SEARCH: u32 = 0x8003;
+const WM_APP_SEARCH_RESULTS: u32 = 0x8004;
 
 // Timers
 const TIMER_ANIM: usize = 1;
@@ -40,6 +41,7 @@ const TIMER_SLEEP: usize = 2;
 const TIMER_SAVE_POS: usize = 3;
 const TIMER_WIND_CHECK: usize = 4;
 const TIMER_PREVIEW_ANIM: usize = 5;
+const TIMER_SEARCH_DEBOUNCE: usize = 6;
 
 // Dark settings palette (exact preserved theme)
 const SIDEBAR_BG: u32 = rgb(25, 25, 25);
@@ -257,6 +259,7 @@ mod win32 {
     pub const WS_CHILD: u32 = 0x4000_0000;
     pub const WS_VISIBLE: u32 = 0x1000_0000;
     pub const WS_THICKFRAME: u32 = 0x0004_0000;
+    pub const WS_SYSMENU: u32 = 0x0008_0000;
     pub const WS_MINIMIZEBOX: u32 = 0x0002_0000;
     pub const WS_MAXIMIZEBOX: u32 = 0x0001_0000;
     pub const WS_CLIPCHILDREN: u32 = 0x0200_0000;
@@ -304,6 +307,8 @@ mod win32 {
     pub const WM_SETICON: u32 = 0x0080;
     pub const WM_NCCALCSIZE: u32 = 0x0083;
     pub const WM_NCHITTEST: u32 = 0x0084;
+    pub const WM_NCPAINT: u32 = 0x0085;
+    pub const WM_NCACTIVATE: u32 = 0x0086;
     pub const WM_KEYDOWN: u32 = 0x0100;
     pub const WM_CHAR: u32 = 0x0102;
     pub const WM_COMMAND: u32 = 0x0111;
@@ -343,7 +348,9 @@ mod win32 {
     pub const VK_END: usize = 0x23;
     pub const VK_HOME: usize = 0x24;
     pub const VK_LEFT: usize = 0x25;
+    pub const VK_UP: usize = 0x26;
     pub const VK_RIGHT: usize = 0x27;
+    pub const VK_DOWN: usize = 0x28;
     pub const VK_DELETE: usize = 0x2E;
 
     pub const IDC_ARROW: usize = 32512;
@@ -352,10 +359,13 @@ mod win32 {
 
     pub const SM_CXSCREEN: i32 = 0;
     pub const SM_CYSCREEN: i32 = 1;
+    pub const SM_CXFRAME: i32 = 32;
+    pub const SM_CYFRAME: i32 = 33;
     pub const SM_XVIRTUALSCREEN: i32 = 76;
     pub const SM_YVIRTUALSCREEN: i32 = 77;
     pub const SM_CXVIRTUALSCREEN: i32 = 78;
     pub const SM_CYVIRTUALSCREEN: i32 = 79;
+    pub const SM_CXPADDEDBORDER: i32 = 92;
 
     pub const BI_RGB: u32 = 0;
     pub const DIB_RGB_COLORS: u32 = 0;
@@ -610,6 +620,19 @@ mod win32 {
         pub fn RegCloseKey(hkey: HKEY) -> i32;
     }
 
+    #[repr(C)]
+    pub struct MARGINS {
+        pub cx_left_width: i32,
+        pub cx_right_width: i32,
+        pub cy_top_height: i32,
+        pub cy_bottom_height: i32,
+    }
+    #[repr(C)]
+    pub struct NCCALCSIZE_PARAMS {
+        pub rgrc: [RECT; 3],
+        pub lppos: *mut c_void,
+    }
+
     #[link(name = "dwmapi")]
     extern "system" {
         pub fn DwmSetWindowAttribute(
@@ -618,6 +641,7 @@ mod win32 {
             pvattribute: *const c_void,
             cbattribute: u32,
         ) -> i32;
+        pub fn DwmExtendFrameIntoClientArea(hwnd: HWND, p_mar_inset: *const MARGINS) -> i32;
     }
 
     #[cfg(target_pointer_width = "64")]
@@ -1320,6 +1344,13 @@ struct Settings {
 
     auto_update: bool,
     auto_install_updates: bool,
+
+    // Optional inline search results (disabled by default for ~0 KB overhead)
+    search_results_enabled: bool,
+    results_apps: bool,
+    results_files: bool,
+    results_settings: bool,
+    results_web: bool,
 }
 
 impl Default for Settings {
@@ -1383,6 +1414,11 @@ impl Default for Settings {
             open_direct_urls: true,
             auto_update: true,
             auto_install_updates: true,
+            search_results_enabled: false,
+            results_apps: true,
+            results_files: true,
+            results_settings: true,
+            results_web: true,
         }
     }
 }
@@ -1515,6 +1551,11 @@ fn apply_kv(s: &mut Settings, k: &str, v: &str) {
         "open_direct_urls" => s.open_direct_urls = parse_bool(v),
         "auto_update" => s.auto_update = parse_bool(v),
         "auto_install_updates" => s.auto_install_updates = parse_bool(v),
+        "search_results_enabled" => s.search_results_enabled = parse_bool(v),
+        "results_apps" => s.results_apps = parse_bool(v),
+        "results_files" => s.results_files = parse_bool(v),
+        "results_settings" => s.results_settings = parse_bool(v),
+        "results_web" => s.results_web = parse_bool(v),
         _ => {}
     }
 }
@@ -1655,7 +1696,8 @@ pos_x={}\npos_y={}\npos_dpi_scale={:.3}\n\
 launch_at_login={}\nfast_startup={}\nadmin_startup_priority={}\nhigh_priority={}\n\
 sleep_when_idle={}\nsleep_after_secs={}\n\
 clear_after_search={}\nrefocus_after_search={}\nopen_direct_urls={}\n\
-auto_update={}\nauto_install_updates={}\n",
+auto_update={}\nauto_install_updates={}\n\
+search_results_enabled={}\nresults_apps={}\nresults_files={}\nresults_settings={}\nresults_web={}\n",
             s.engine.id(),
             s.custom_engine_url.replace(['\r', '\n'], ""),
             b(s.use_custom_label),
@@ -1714,6 +1756,11 @@ auto_update={}\nauto_install_updates={}\n",
             b(s.open_direct_urls),
             b(s.auto_update),
             b(s.auto_install_updates),
+            b(s.search_results_enabled),
+            b(s.results_apps),
+            b(s.results_files),
+            b(s.results_settings),
+            b(s.results_web),
         ),
     );
     let _ = fs::write(config_path(), out);
@@ -2784,6 +2831,38 @@ impl Canvas {
         self.line_aa(cx - dx, cy, cx + dx, cy + dy, sw, col, opacity);
     }
 
+    fn icon_app(&mut self, cx: f32, cy: f32, size: f32, col: u32, opacity: f32) {
+        let s = size * 0.28;
+        let r = size * 0.06;
+        let off = size * 0.18;
+        self.fill_round_rect(cx - off - s * 0.5, cy - off - s * 0.5, s, s, r, col, opacity);
+        self.fill_round_rect(cx + off - s * 0.5, cy - off - s * 0.5, s, s, r, col, opacity);
+        self.fill_round_rect(cx - off - s * 0.5, cy + off - s * 0.5, s, s, r, col, opacity);
+        self.fill_round_rect(cx + off - s * 0.5, cy + off - s * 0.5, s, s, r, col, opacity);
+    }
+
+    fn icon_file(&mut self, cx: f32, cy: f32, size: f32, col: u32, opacity: f32) {
+        let sw = (size * 0.095).max(1.0);
+        let w = size * 0.58;
+        let h = size * 0.72;
+        self.stroke_round_rect(cx - w * 0.5, cy - h * 0.5, w, h, size * 0.08, sw, col, opacity);
+        let lx = cx - w * 0.26;
+        let rx = cx + w * 0.26;
+        self.line_aa(lx, cy - h * 0.14, rx, cy - h * 0.14, sw * 0.85, col, opacity);
+        self.line_aa(lx, cy + h * 0.06, rx, cy + h * 0.06, sw * 0.85, col, opacity);
+        self.line_aa(lx, cy + h * 0.25, cx + w * 0.06, cy + h * 0.25, sw * 0.85, col, opacity);
+    }
+
+    fn icon_folder(&mut self, cx: f32, cy: f32, size: f32, col: u32, opacity: f32) {
+        let sw = (size * 0.095).max(1.0);
+        let w = size * 0.74;
+        let h = size * 0.50;
+        let x0 = cx - w * 0.5;
+        let y0 = cy - h * 0.36;
+        self.fill_round_rect(x0, y0 - size * 0.12, w * 0.38, size * 0.18, size * 0.05, col, opacity);
+        self.stroke_round_rect(x0, y0, w, h, size * 0.08, sw, col, opacity);
+    }
+
     fn icon_tab(&mut self, tab: SettingsTab, cx: f32, cy: f32, size: f32, col: u32, opacity: f32) {
         let sw = (size * 0.105).max(1.15);
         match tab {
@@ -2934,6 +3013,13 @@ fn configure_dwm_settings_dark(hwnd: HWND) {
             &border as *const u32 as *const c_void,
             4,
         );
+        let margins = MARGINS {
+            cx_left_width: 0,
+            cx_right_width: 0,
+            cy_top_height: 0,
+            cy_bottom_height: 0,
+        };
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
     }
 }
 
@@ -3146,6 +3232,11 @@ enum ToggleId {
     OpenDirectUrls,
     AutoUpdate,
     AutoInstallUpdates,
+    SearchResultsEnabled,
+    ResultsApps,
+    ResultsFiles,
+    ResultsSettings,
+    ResultsWeb,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -3331,6 +3422,15 @@ struct App {
     caret: usize,
     sel_anchor: Option<usize>,
 
+    // Optional inline search results state (empty & unallocated when disabled)
+    search_state: Option<Arc<search_results::SearchChannel>>,
+    results: Vec<search_results::SearchItem>,
+    result_sel: Option<usize>,
+    result_rects: Vec<(f32, f32, f32, f32)>,
+    widget_meta_font: HFONT,
+    widget_meta_px: i32,
+    search_gen: u64,
+
     // Springs & typing ring buffer (zero heap alloc)
     s_hover: Spring,
     s_focus: Spring,
@@ -3436,6 +3536,13 @@ impl App {
             query: String::new(),
             caret: 0,
             sel_anchor: None,
+            search_state: None,
+            results: Vec::new(),
+            result_sel: None,
+            result_rects: Vec::new(),
+            widget_meta_font: 0,
+            widget_meta_px: 0,
+            search_gen: 0,
             s_hover: Spring::new(0.0),
             s_focus: Spring::new(0.0),
             s_bounce: Spring::new(0.0),
@@ -3511,6 +3618,17 @@ impl App {
             win32_ext::delete_font(&mut self.widget_hint_font);
             self.widget_hint_font = win32_ext::make_font("Segoe UI", hpx, FW_SEMIBOLD, false);
             self.widget_hint_px = hpx;
+        }
+        if self.settings.search_results_enabled {
+            let mpx = (11.5 * self.widget_dpi).round().max(9.0) as i32;
+            if self.widget_meta_px != mpx || self.widget_meta_font == 0 {
+                win32_ext::delete_font(&mut self.widget_meta_font);
+                self.widget_meta_font = win32_ext::make_font("Segoe UI", mpx, FW_NORMAL, false);
+                self.widget_meta_px = mpx;
+            }
+        } else if self.widget_meta_font != 0 {
+            win32_ext::delete_font(&mut self.widget_meta_font);
+            self.widget_meta_px = 0;
         }
     }
 
@@ -3663,8 +3781,22 @@ impl App {
         let dpi = self.widget_dpi;
         let pad = self.widget_glow_pad();
         let (pw, ph) = self.widget_pill_size_px();
+        let show_dd = self.settings.search_results_enabled && !self.results.is_empty();
+        let dd_gap = (6.0 * dpi).round();
+        let dd_pad = (6.0 * dpi).round();
+        let dd_row_h = ((self.settings.font_size + 26.0) * dpi).round().max(40.0 * dpi);
+        let dd_panel_h = if show_dd {
+            dd_pad * 2.0 + self.results.len() as f32 * dd_row_h
+        } else {
+            0.0
+        };
+        let dropdown_h = if show_dd {
+            (dd_gap + dd_panel_h + 2.0 * dpi).ceil() as i32
+        } else {
+            0
+        };
         let cw = pw + pad * 2;
-        let ch = ph + pad * 2;
+        let ch = ph + pad * 2 + dropdown_h;
 
         if !self.widget_canvas.ensure(cw, ch) {
             return;
@@ -4004,6 +4136,116 @@ impl App {
             }
         }
 
+        // Optional inline Search Results dropdown (zero cost when disabled or empty)
+        self.result_rects.clear();
+        if show_dd {
+            let panel_y = py + fh + dd_gap;
+            let panel_r = (self.settings.corner_radius * dpi * 0.55).clamp(8.0 * dpi, 16.0 * dpi);
+            let panel_op = (self.settings.opacity as f32 / 255.0).max(0.86).min(1.0);
+            self.widget_canvas.fill_round_rect(px, panel_y, fw, dd_panel_h, panel_r, bg_col, panel_op);
+            if self.settings.show_border {
+                let bw = (self.settings.border_width * dpi).max(0.75);
+                self.widget_canvas.stroke_round_rect(px, panel_y, fw, dd_panel_h, panel_r, bw, border_col, (panel_op + 0.08).min(1.0));
+            } else {
+                self.widget_canvas.stroke_round_rect(px, panel_y, fw, dd_panel_h, panel_r, 0.75, border_col, 0.42);
+            }
+
+            let row_w = (fw - dd_pad * 2.0).max(20.0);
+            let row_r = (panel_r - 3.0 * dpi).max(5.0 * dpi);
+            let badge_w = (46.0 * dpi).round();
+            let badge_h = (18.0 * dpi).round();
+            let r_icon_sz = (15.0 * dpi).max(12.0);
+            let title_h = ((self.settings.font_size + 6.0) * dpi).round().max(18.0 * dpi);
+            let sub_h = (15.0 * dpi).round();
+            let block_h = title_h + sub_h;
+            let text_left_pad = r_icon_sz + 12.0 * dpi;
+
+            for i in 0..self.results.len() {
+                let rx = px + dd_pad;
+                let ry = panel_y + dd_pad + i as f32 * dd_row_h;
+                let rcy = ry + dd_row_h * 0.5;
+                let is_sel = self.result_sel == Some(i);
+                if is_sel {
+                    self.widget_canvas.fill_round_rect(rx, ry, row_w, dd_row_h, row_r, accent, 0.24);
+                }
+                let kind = self.results[i].kind;
+                let ic_col = if is_sel { accent } else { icon_base_col };
+                let ic_x = rx + 10.0 * dpi + r_icon_sz * 0.42;
+                match kind {
+                    search_results::SearchKind::App => {
+                        self.widget_canvas.icon_app(ic_x, rcy, r_icon_sz, ic_col, 0.94);
+                    }
+                    search_results::SearchKind::File => {
+                        self.widget_canvas.icon_file(ic_x, rcy, r_icon_sz, ic_col, 0.94);
+                    }
+                    search_results::SearchKind::Folder => {
+                        self.widget_canvas.icon_folder(ic_x, rcy, r_icon_sz, ic_col, 0.94);
+                    }
+                    search_results::SearchKind::Setting => {
+                        self.widget_canvas.icon_gear(ic_x, rcy, r_icon_sz * 0.95, ic_col, 0.94);
+                    }
+                    search_results::SearchKind::Web => {
+                        self.widget_canvas.icon_search(ic_x, rcy, r_icon_sz * 0.92, ic_col, 0.94);
+                    }
+                }
+
+                // Right-aligned subtle category badge
+                let bx = rx + row_w - badge_w - 8.0 * dpi;
+                let by = rcy - badge_h * 0.5;
+                let b_col = if is_sel { accent } else { border_col };
+                self.widget_canvas.fill_round_rect(bx, by, badge_w, badge_h, 5.0 * dpi, b_col, if is_sel { 0.42 } else { 0.45 });
+                self.widget_canvas.draw_text_alpha(
+                    bx as i32,
+                    by as i32,
+                    badge_w as i32,
+                    badge_h as i32,
+                    kind.badge(),
+                    self.widget_hint_font,
+                    if is_sel { text_col } else { hint_col },
+                    0.92,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                    &mut self.widget_scratch,
+                );
+
+                // Title & subtitle
+                let rtx = rx + 10.0 * dpi + text_left_pad;
+                let rtw = (bx - rtx - 8.0 * dpi).max(20.0);
+                let top_ty = rcy - block_h * 0.5;
+                self.widget_canvas.draw_text_alpha(
+                    rtx.round() as i32,
+                    top_ty.round() as i32,
+                    rtw.round() as i32,
+                    title_h.round() as i32,
+                    &self.results[i].title,
+                    self.widget_font,
+                    text_col,
+                    0.98,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                    &mut self.widget_scratch,
+                );
+                let meta_font = if self.widget_meta_font != 0 {
+                    self.widget_meta_font
+                } else {
+                    self.widget_hint_font
+                };
+                self.widget_canvas.draw_text_alpha(
+                    rtx.round() as i32,
+                    (top_ty + title_h - 1.0 * dpi).round() as i32,
+                    rtw.round() as i32,
+                    sub_h.round() as i32,
+                    &self.results[i].subtitle,
+                    meta_font,
+                    hint_col,
+                    0.82,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                    &mut self.widget_scratch,
+                );
+                self.result_rects.push((rx, ry, row_w, dd_row_h));
+            }
+        } else if !self.result_rects.is_empty() {
+            self.result_rects = Vec::new();
+        }
+
         // Present layered window cleanly
         unsafe {
             let dst = POINT {
@@ -4046,7 +4288,122 @@ impl App {
         false
     }
 
+    fn clear_search_results(&mut self, cancel_worker: bool) {
+        if self.widget_hwnd != 0 {
+            unsafe {
+                let _ = KillTimer(self.widget_hwnd, TIMER_SEARCH_DEBOUNCE);
+            }
+        }
+        if cancel_worker {
+            if let Some(ch) = &self.search_state {
+                self.search_gen = ch.cancel();
+            } else {
+                self.search_gen = self.search_gen.wrapping_add(1);
+            }
+        }
+        if !self.results.is_empty() || self.results.capacity() > 0 {
+            self.results = Vec::new();
+        }
+        if !self.result_rects.is_empty() || self.result_rects.capacity() > 0 {
+            self.result_rects = Vec::new();
+        }
+        self.result_sel = None;
+    }
+
+    fn schedule_search_debounce(&mut self) {
+        self.result_sel = None;
+        if !self.settings.search_results_enabled {
+            return;
+        }
+        if self.query.trim().is_empty() {
+            self.clear_search_results(true);
+            return;
+        }
+        if self.widget_hwnd != 0 {
+            unsafe {
+                let _ = SetTimer(self.widget_hwnd, TIMER_SEARCH_DEBOUNCE, 160, 0);
+            }
+        }
+    }
+
+    fn run_debounced_search(&mut self) {
+        if self.widget_hwnd != 0 {
+            unsafe {
+                let _ = KillTimer(self.widget_hwnd, TIMER_SEARCH_DEBOUNCE);
+            }
+        }
+        if !self.settings.search_results_enabled || !self.widget_focused {
+            return;
+        }
+        let trimmed = self.query.trim();
+        if trimmed.is_empty() {
+            self.clear_search_results(true);
+            self.render_widget();
+            return;
+        }
+        let opts = search_results::SearchOptions {
+            apps: self.settings.results_apps,
+            files: self.settings.results_files,
+            settings: self.settings.results_settings,
+            web: self.settings.results_web,
+        };
+        if !opts.apps && !opts.files && !opts.settings && !opts.web {
+            self.clear_search_results(true);
+            self.render_widget();
+            return;
+        }
+        if self.search_state.is_none() {
+            self.search_state = Some(Arc::new(search_results::SearchChannel::new(self.widget_hwnd)));
+        }
+        let ch = match &self.search_state {
+            Some(c) => Arc::clone(c),
+            None => return,
+        };
+        let gen = ch.cancel();
+        self.search_gen = gen;
+        search_results::spawn_search(
+            ch,
+            gen,
+            trimmed.to_string(),
+            opts,
+            self.settings.engine,
+            self.settings.custom_engine_url.clone(),
+        );
+    }
+
+    fn launch_result_item(&mut self, idx: usize) {
+        if idx >= self.results.len() {
+            return;
+        }
+        let target = self.results[idx].target.clone();
+        open_url(&target);
+        self.clear_search_results(true);
+        if self.settings.clear_after_search {
+            self.query.clear();
+            self.caret = 0;
+            self.sel_anchor = None;
+            self.widget_scroll_x = 0.0;
+        }
+        if self.settings.animations_enabled && self.settings.submit_bounce {
+            self.s_bounce.vel = 16.0;
+            self.wake_widget_anim();
+        }
+        if !self.settings.refocus_after_search {
+            self.widget_focused = false;
+            self.arm_sleep_timer();
+        }
+        self.render_widget();
+    }
+
     fn submit_search(&mut self) {
+        if self.settings.search_results_enabled {
+            if let Some(idx) = self.result_sel {
+                if idx < self.results.len() {
+                    self.launch_result_item(idx);
+                    return;
+                }
+            }
+        }
         let trimmed = self.query.trim().to_string();
         if trimmed.is_empty() {
             return;
@@ -4062,6 +4419,7 @@ impl App {
             self.settings.engine.url(&enc, &self.settings.custom_engine_url)
         };
         open_url(&url);
+        self.clear_search_results(true);
         if self.settings.clear_after_search {
             self.query.clear();
             self.caret = 0;
@@ -4155,7 +4513,7 @@ impl App {
                     y,
                     w,
                     h,
-                    self.widget_hwnd,
+                    0, // Unowned popup so SetForegroundWindow never lifts Desktop Only widget
                     0,
                     self.hinstance,
                     null_mut(),
@@ -4428,6 +4786,31 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
             });
             0
         }
+        WM_APP_SEARCH_RESULTS => {
+            let gen = wparam as u64;
+            with_app(|app| {
+                if !app.settings.search_results_enabled || !app.widget_focused || app.query.trim().is_empty() {
+                    return;
+                }
+                if gen != app.search_gen {
+                    return;
+                }
+                let items = app
+                    .search_state
+                    .as_ref()
+                    .and_then(|ch| ch.take_if_current(gen));
+                if let Some(items) = items {
+                    if let Some(sel) = app.result_sel {
+                        if sel >= items.len() {
+                            app.result_sel = None;
+                        }
+                    }
+                    app.results = items;
+                    app.render_widget();
+                }
+            });
+            0
+        }
         WM_SETCURSOR => {
             if (lparam & 0xFFFF) as isize == HTCLIENT {
                 let mut pt = POINT::default();
@@ -4440,7 +4823,12 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                     let (cx, cy, cw, ch) = app.widget_clear_rect;
                     let (sx, sy, sw, sh) = app.widget_submit_rect;
                     let (tx, ty, tw, th) = app.widget_text_rect;
-                    if (cw > 0.0 && fx >= cx && fx <= cx + cw && fy >= cy && fy <= cy + ch)
+                    let on_result = app
+                        .result_rects
+                        .iter()
+                        .any(|&(rx, ry, rw, rh)| fx >= rx && fx <= rx + rw && fy >= ry && fy <= ry + rh);
+                    if on_result
+                        || (cw > 0.0 && fx >= cx && fx <= cx + cw && fy >= cy && fy <= cy + ch)
                         || (sw > 0.0 && fx >= sx && fx <= sx + sw && fy >= sy && fy <= sy + sh)
                     {
                         cur = IDC_HAND;
@@ -4487,7 +4875,18 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                 let (sx, sy, sw, sh) = app.widget_submit_rect;
                 let hc = cw > 0.0 && fx >= cx && fx <= cx + cw && fy >= cy && fy <= cy + ch;
                 let hs = sw > 0.0 && fx >= sx && fx <= sx + sw && fy >= sy && fy <= sy + sh;
-                let changed = was_hov != true || hc != app.widget_hover_clear || hs != app.widget_hover_submit;
+                let mut changed = was_hov != true || hc != app.widget_hover_clear || hs != app.widget_hover_submit;
+                let mut hit_row = None;
+                for (i, &(rx, ry, rw, rh)) in app.result_rects.iter().enumerate() {
+                    if fx >= rx && fx <= rx + rw && fy >= ry && fy <= ry + rh {
+                        hit_row = Some(i);
+                        break;
+                    }
+                }
+                if hit_row.is_some() && hit_row != app.result_sel {
+                    app.result_sel = hit_row;
+                    changed = true;
+                }
                 app.widget_hover_clear = hc;
                 app.widget_hover_submit = hs;
                 if !was_hov {
@@ -4524,6 +4923,17 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                 app.widget_focused = true;
                 let fx = mx as f32;
                 let fy = my as f32;
+                let mut clicked_result = None;
+                for (i, &(rx, ry, rw, rh)) in app.result_rects.iter().enumerate() {
+                    if fx >= rx && fx <= rx + rw && fy >= ry && fy <= ry + rh {
+                        clicked_result = Some(i);
+                        break;
+                    }
+                }
+                if let Some(idx) = clicked_result {
+                    app.launch_result_item(idx);
+                    return;
+                }
                 let (cx, cy, cw, ch) = app.widget_clear_rect;
                 let (sx, sy, sw, sh) = app.widget_submit_rect;
                 if cw > 0.0 && fx >= cx && fx <= cx + cw && fy >= cy && fy <= cy + ch {
@@ -4531,6 +4941,7 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                     app.caret = 0;
                     app.sel_anchor = None;
                     app.widget_scroll_x = 0.0;
+                    app.clear_search_results(true);
                     app.render_widget();
                     return;
                 }
@@ -4600,6 +5011,7 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
             with_app(|app| {
                 app.widget_focused = false;
                 app.sel_anchor = None;
+                app.clear_search_results(true);
                 app.wake_widget_anim();
                 app.render_widget();
             });
@@ -4636,6 +5048,7 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                                     let s = app.query[a..b].to_string();
                                     clipboard_set(hwnd, &s);
                                     app.delete_selection();
+                                    app.schedule_search_debounce();
                                     app.render_widget();
                                 }
                             }
@@ -4648,6 +5061,7 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                                 app.query.insert_str(app.caret, &clip);
                                 app.caret += clip.len();
                                 app.trigger_keystroke_effect();
+                                app.schedule_search_debounce();
                                 app.render_widget();
                             }
                             return;
@@ -4658,10 +5072,38 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                 match wparam {
                     VK_RETURN => app.submit_search(),
                     VK_ESCAPE => {
-                        app.widget_focused = false;
-                        app.sel_anchor = None;
-                        app.wake_widget_anim();
-                        app.render_widget();
+                        if !app.results.is_empty() {
+                            app.clear_search_results(true);
+                            app.render_widget();
+                        } else {
+                            app.widget_focused = false;
+                            app.sel_anchor = None;
+                            app.clear_search_results(true);
+                            app.wake_widget_anim();
+                            app.render_widget();
+                        }
+                    }
+                    VK_DOWN => {
+                        if !app.results.is_empty() {
+                            let len = app.results.len();
+                            app.result_sel = match app.result_sel {
+                                None => Some(0),
+                                Some(i) if i + 1 < len => Some(i + 1),
+                                Some(_) => None,
+                            };
+                            app.render_widget();
+                        }
+                    }
+                    VK_UP => {
+                        if !app.results.is_empty() {
+                            let len = app.results.len();
+                            app.result_sel = match app.result_sel {
+                                None => Some(len - 1),
+                                Some(0) => None,
+                                Some(i) => Some(i - 1),
+                            };
+                            app.render_widget();
+                        }
                     }
                     VK_BACK => {
                         if !app.delete_selection() && app.caret > 0 {
@@ -4670,6 +5112,7 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                             app.caret = prev;
                         }
                         app.trigger_keystroke_effect();
+                        app.schedule_search_debounce();
                         app.render_widget();
                     }
                     VK_DELETE => {
@@ -4677,6 +5120,7 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                             let next = utf8_next_boundary(&app.query, app.caret);
                             app.query.drain(app.caret..next);
                         }
+                        app.schedule_search_debounce();
                         app.render_widget();
                     }
                     VK_LEFT => {
@@ -4731,6 +5175,7 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                         app.query.insert_str(app.caret, s);
                         app.caret += s.len();
                         app.trigger_keystroke_effect();
+                        app.schedule_search_debounce();
                         app.render_widget();
                     });
                 }
@@ -4751,10 +5196,15 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                         }
                     });
                 }
+                TIMER_SEARCH_DEBOUNCE => {
+                    KillTimer(hwnd, TIMER_SEARCH_DEBOUNCE);
+                    with_app(|app| app.run_debounced_search());
+                }
                 TIMER_SLEEP => {
                     KillTimer(hwnd, TIMER_SLEEP);
                     with_app(|app| {
                         if !app.widget_focused && !app.widget_anim_running {
+                            app.clear_search_results(true);
                             app.widget_scratch.destroy();
                             if app.settings_hwnd == 0 {
                                 trim_ram();
@@ -4802,6 +5252,7 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                 app.remove_tray_icon();
                 win32_ext::delete_font(&mut app.widget_font);
                 win32_ext::delete_font(&mut app.widget_hint_font);
+                win32_ext::delete_font(&mut app.widget_meta_font);
                 win32_ext::delete_font(&mut app.menu_font);
                 win32_ext::delete_font(&mut app.menu_font_sm);
                 if app.app_icon_sm != 0 {
@@ -4939,6 +5390,11 @@ const SEARCH_INDEX: &[(&str, &str, SettingsTab)] = &[
     ("Startpage", "Private Google search results", SettingsTab::SearchEngine),
     ("Custom URL", "Use your own {query} template", SettingsTab::SearchEngine),
     ("Custom placeholder label", "Override widget hint text", SettingsTab::SearchEngine),
+    ("Search results", "Inline apps, files, Windows settings & web suggestions", SettingsTab::SearchEngine),
+    ("Installed apps", "Search Start Menu shortcuts on demand", SettingsTab::SearchEngine),
+    ("Files and folders", "Lazy Windows Search API with local fallback", SettingsTab::SearchEngine),
+    ("Windows settings", "Quick-open ms-settings pages and Device Manager", SettingsTab::SearchEngine),
+    ("Web suggestions", "Optional autocomplete via native WinHTTP", SettingsTab::SearchEngine),
     ("Theme preset", "Dark Charcoal, Midnight OLED, Slate, Light, Custom", SettingsTab::Appearance),
     ("Custom colors", "Pick background, text, hint, and border colors", SettingsTab::Appearance),
     ("Accent color", "Highlight color for focus, glow, and controls", SettingsTab::Appearance),
@@ -5095,7 +5551,7 @@ impl App {
                 WS_EX_APPWINDOW,
                 cls.as_ptr(),
                 title.as_ptr(),
-                WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CLIPCHILDREN,
+                WS_POPUP | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CLIPCHILDREN,
                 x,
                 y,
                 w,
@@ -5113,6 +5569,15 @@ impl App {
         self.settings_dpi = dpi_scale(hwnd);
         configure_dwm_settings_dark(hwnd);
         unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                0,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
             SendMessageW(hwnd, WM_SETICON, ICON_BIG, self.app_icon_lg);
             SendMessageW(hwnd, WM_SETICON, ICON_SMALL, self.app_icon_sm);
         }
@@ -5386,6 +5851,22 @@ impl App {
                     ToggleId::OpenDirectUrls => self.settings.open_direct_urls = !self.settings.open_direct_urls,
                     ToggleId::AutoUpdate => self.settings.auto_update = !self.settings.auto_update,
                     ToggleId::AutoInstallUpdates => self.settings.auto_install_updates = !self.settings.auto_install_updates,
+                    ToggleId::SearchResultsEnabled => {
+                        self.settings.search_results_enabled = !self.settings.search_results_enabled;
+                        if !self.settings.search_results_enabled {
+                            self.clear_search_results(true);
+                            self.search_state = None;
+                            win32_ext::delete_font(&mut self.widget_meta_font);
+                            self.widget_meta_px = 0;
+                            if self.settings_hwnd == 0 {
+                                trim_ram();
+                            }
+                        }
+                    }
+                    ToggleId::ResultsApps => self.settings.results_apps = !self.settings.results_apps,
+                    ToggleId::ResultsFiles => self.settings.results_files = !self.settings.results_files,
+                    ToggleId::ResultsSettings => self.settings.results_settings = !self.settings.results_settings,
+                    ToggleId::ResultsWeb => self.settings.results_web = !self.settings.results_web,
                 }
                 if apply_startup {
                     let (ok, msg) = win_startup::apply(
@@ -6150,7 +6631,55 @@ impl App {
                             label_edit_rect = Some(((bx + s(6.0)) as i32, (by + s(5.0)) as i32, (bw - s(12.0)) as i32, (bh - s(10.0)) as i32));
                         }
                     }
-                    y += row_h + extra + s(24.0);
+                    y += row_h + extra + s(18.0);
+
+                    section_hdr!("Search Results (Optional)");
+                    let sub_rows = if self.settings.search_results_enabled { 4.0 } else { 0.0 };
+                    let sr_h = row_h * (1.0 + sub_rows);
+                    let cy = card_bg!(sr_h);
+                    toggle_row!(
+                        cy,
+                        "Enable inline search results",
+                        "Off by default • lazy Windows Search (~0 KB when off)",
+                        self.settings.search_results_enabled,
+                        ToggleId::SearchResultsEnabled,
+                        self.settings.search_results_enabled
+                    );
+                    if self.settings.search_results_enabled {
+                        toggle_row!(
+                            cy + row_h,
+                            "Installed apps",
+                            "Scan Start Menu shortcuts on demand (no background index)",
+                            self.settings.results_apps,
+                            ToggleId::ResultsApps,
+                            true
+                        );
+                        toggle_row!(
+                            cy + row_h * 2.0,
+                            "Files and folders",
+                            "Windows Search API with lightweight folder fallback",
+                            self.settings.results_files,
+                            ToggleId::ResultsFiles,
+                            true
+                        );
+                        toggle_row!(
+                            cy + row_h * 3.0,
+                            "Windows settings",
+                            "Built-in ms-settings pages and Device Manager",
+                            self.settings.results_settings,
+                            ToggleId::ResultsSettings,
+                            true
+                        );
+                        toggle_row!(
+                            cy + row_h * 4.0,
+                            "Web suggestions",
+                            "DuckDuckGo autocomplete over native WinHTTP",
+                            self.settings.results_web,
+                            ToggleId::ResultsWeb,
+                            false
+                        );
+                    }
+                    y += sr_h + s(24.0);
                 }
 
                 SettingsTab::Appearance => {
@@ -6618,8 +7147,26 @@ impl App {
 unsafe extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => 1,
+        WM_NCPAINT => 0,
+        WM_NCACTIVATE => {
+            if IsIconic(hwnd) == 0 {
+                1
+            } else {
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+        }
         WM_NCCALCSIZE => {
             if wparam != 0 {
+                if IsZoomed(hwnd) != 0 {
+                    let params = lparam as *mut NCCALCSIZE_PARAMS;
+                    let pad = GetSystemMetrics(SM_CXPADDEDBORDER);
+                    let fx = GetSystemMetrics(SM_CXFRAME) + pad;
+                    let fy = GetSystemMetrics(SM_CYFRAME) + pad;
+                    (*params).rgrc[0].left += fx;
+                    (*params).rgrc[0].top += fy;
+                    (*params).rgrc[0].right -= fx;
+                    (*params).rgrc[0].bottom -= fy;
+                }
                 return 0;
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -6864,5 +7411,886 @@ unsafe extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM,
             0
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+// ---------- Optional Lazy Inline Search Results Module (Zero External Crates) ----------
+
+mod search_results {
+    use super::*;
+    use std::sync::atomic::{AtomicIsize, AtomicU64};
+
+    pub const MAX_TOTAL_RESULTS: usize = 8;
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum SearchKind {
+        App,
+        File,
+        Folder,
+        Setting,
+        Web,
+    }
+
+    impl SearchKind {
+        pub fn badge(self) -> &'static str {
+            match self {
+                SearchKind::App => "App",
+                SearchKind::File => "File",
+                SearchKind::Folder => "Folder",
+                SearchKind::Setting => "Setting",
+                SearchKind::Web => "Web",
+            }
+        }
+    }
+
+    #[derive(Clone)]
+    pub struct SearchItem {
+        pub kind: SearchKind,
+        pub title: String,
+        pub subtitle: String,
+        pub target: String,
+    }
+
+    #[derive(Clone, Copy)]
+    pub struct SearchOptions {
+        pub apps: bool,
+        pub files: bool,
+        pub settings: bool,
+        pub web: bool,
+    }
+
+    pub struct SearchChannel {
+        pub gen: AtomicU64,
+        pub hwnd: AtomicIsize,
+        results: Mutex<(u64, Vec<SearchItem>)>,
+    }
+
+    impl SearchChannel {
+        pub fn new(hwnd: HWND) -> Self {
+            Self {
+                gen: AtomicU64::new(0),
+                hwnd: AtomicIsize::new(hwnd),
+                results: Mutex::new((0, Vec::new())),
+            }
+        }
+        pub fn cancel(&self) -> u64 {
+            let next = self.gen.fetch_add(1, Ordering::SeqCst) + 1;
+            if let Ok(mut slot) = self.results.lock() {
+                slot.0 = next;
+                slot.1 = Vec::new();
+            }
+            next
+        }
+        pub fn take_if_current(&self, expected_gen: u64) -> Option<Vec<SearchItem>> {
+            if self.gen.load(Ordering::SeqCst) != expected_gen {
+                return None;
+            }
+            let mut slot = self.results.lock().ok()?;
+            if slot.0 != expected_gen {
+                return None;
+            }
+            Some(std::mem::take(&mut slot.1))
+        }
+        fn publish(&self, gen: u64, items: Vec<SearchItem>) {
+            if self.gen.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            if let Ok(mut slot) = self.results.lock() {
+                if self.gen.load(Ordering::SeqCst) != gen {
+                    return;
+                }
+                slot.0 = gen;
+                slot.1 = items;
+            }
+            let h = self.hwnd.load(Ordering::SeqCst);
+            if h != 0 {
+                unsafe {
+                    let _ = PostMessageW(h, WM_APP_SEARCH_RESULTS, gen as WPARAM, 0);
+                }
+            }
+        }
+    }
+
+    // ---- 1. Built-in Windows Settings (Zero Heap Cost, Instant) ----
+
+    const WINDOWS_SETTINGS: &[(&str, &str, &str)] = &[
+        ("Display", "Resolution, scale, night light, brightness", "ms-settings:display"),
+        ("Sound", "Speakers, microphone, volume mixer", "ms-settings:sound"),
+        ("Network & Internet", "Connection status, proxy, Ethernet", "ms-settings:network"),
+        ("Wi-Fi", "Manage wireless networks", "ms-settings:network-wifi"),
+        ("Bluetooth & Devices", "Pair headphones, controllers, peripherals", "ms-settings:bluetooth"),
+        ("Apps & Features", "Installed apps, uninstall, repair", "ms-settings:appsfeatures"),
+        ("Default Apps", "Browser and file associations", "ms-settings:defaultapps"),
+        ("Startup Apps", "Apps launching when Windows starts", "ms-settings:startupapps"),
+        ("Storage", "Disk usage, cleanup recommendations", "ms-settings:storagesense"),
+        ("Windows Update", "Check for OS updates and history", "ms-settings:windowsupdate"),
+        ("Personalization", "Wallpaper, themes, accent colors", "ms-settings:personalization"),
+        ("Taskbar", "Taskbar icons, alignment, behavior", "ms-settings:taskbar"),
+        ("Power & Battery", "Sleep timeout, power mode, battery", "ms-settings:powersleep"),
+        ("Privacy & Security", "Windows Security, permissions", "ms-settings:windowsdefender"),
+        ("Notifications", "App alerts, Do Not Disturb", "ms-settings:notifications"),
+        ("Mouse", "Pointer speed, scroll, primary button", "ms-settings:mousetouchpad"),
+        ("Keyboard", "Typing, shortcuts, input settings", "ms-settings:keyboard"),
+        ("Date & Time", "Time zone, clock sync", "ms-settings:dateandtime"),
+        ("Language & Region", "Display language, keyboard layouts", "ms-settings:regionlanguage"),
+        ("Accounts", "Sign-in options, PIN, user profile", "ms-settings:yourinfo"),
+        ("Accessibility", "Text size, contrast, narrator", "ms-settings:easeofaccess-display"),
+        ("Printers & Scanners", "Add or configure printers", "ms-settings:printers"),
+        ("VPN", "Virtual private network connections", "ms-settings:network-vpn"),
+        ("Gaming", "Game Mode, Xbox Game Bar", "ms-settings:gaming-gamemode"),
+        ("Recovery", "Reset PC, advanced startup", "ms-settings:recovery"),
+        ("System", "Main Windows system settings", "ms-settings:system"),
+        ("About PC", "Specs, Windows version, rename PC", "ms-settings:about"),
+        ("Device Manager", "Hardware drivers and devices", "devmgmt.msc"),
+    ];
+
+    fn search_windows_settings(q_lc: &str, out: &mut Vec<SearchItem>, limit: usize) {
+        let mut matches: Vec<(u8, usize)> = Vec::new();
+        for (i, &(title, keywords, _)) in WINDOWS_SETTINGS.iter().enumerate() {
+            let t_lc = title.to_ascii_lowercase();
+            let k_lc = keywords.to_ascii_lowercase();
+            let score = if t_lc == q_lc {
+                0
+            } else if t_lc.starts_with(q_lc) {
+                1
+            } else if t_lc.contains(q_lc) {
+                2
+            } else if k_lc.contains(q_lc) {
+                3
+            } else {
+                continue;
+            };
+            matches.push((score, i));
+        }
+        matches.sort_by_key(|m| m.0);
+        for (_, idx) in matches.into_iter().take(limit) {
+            let (title, sub, uri) = WINDOWS_SETTINGS[idx];
+            out.push(SearchItem {
+                kind: SearchKind::Setting,
+                title: title.to_string(),
+                subtitle: sub.to_string(),
+                target: uri.to_string(),
+            });
+        }
+    }
+
+    // ---- 2. Installed Applications (On-Demand Start Menu Scan, Zero Cached Index) ----
+
+    fn scan_start_menu(dir: &Path, depth: u8, visited: &mut usize, q_lc: &str, matches: &mut Vec<(u8, String, String)>) {
+        if depth == 0 || *visited >= 600 {
+            return;
+        }
+        let Ok(rd) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in rd.flatten() {
+            if *visited >= 600 {
+                break;
+            }
+            *visited += 1;
+            let path = entry.path();
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_dir() {
+                scan_start_menu(&path, depth - 1, visited, q_lc, matches);
+                continue;
+            }
+            let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+                continue;
+            };
+            let ext_lc = ext.to_ascii_lowercase();
+            if !matches!(ext_lc.as_str(), "lnk" | "appref-ms" | "url") {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let name_lc = stem.to_ascii_lowercase();
+            if name_lc.contains("uninstall") || name_lc.contains("remove ") || name_lc.contains("readme") {
+                continue;
+            }
+            let score = if name_lc == q_lc {
+                0
+            } else if name_lc.starts_with(q_lc) {
+                1
+            } else if name_lc.contains(q_lc) {
+                2
+            } else {
+                continue;
+            };
+            let target = path.to_string_lossy().to_string();
+            if !matches.iter().any(|(_, t, _)| t.eq_ignore_ascii_case(stem)) {
+                matches.push((score, stem.to_string(), target));
+            }
+        }
+    }
+
+    fn search_apps(q_lc: &str, out: &mut Vec<SearchItem>, limit: usize) {
+        let mut matches: Vec<(u8, String, String)> = Vec::new();
+        let mut visited = 0usize;
+        if let Ok(pd) = std::env::var("ProgramData") {
+            let p = Path::new(&pd).join("Microsoft\\Windows\\Start Menu\\Programs");
+            scan_start_menu(&p, 4, &mut visited, q_lc, &mut matches);
+        }
+        if let Ok(ad) = std::env::var("APPDATA") {
+            let p = Path::new(&ad).join("Microsoft\\Windows\\Start Menu\\Programs");
+            scan_start_menu(&p, 4, &mut visited, q_lc, &mut matches);
+        }
+        matches.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.len().cmp(&b.1.len())));
+        for (_, title, target) in matches.into_iter().take(limit) {
+            out.push(SearchItem {
+                kind: SearchKind::App,
+                title,
+                subtitle: "Installed application".to_string(),
+                target,
+            });
+        }
+    }
+
+    // ---- 3. Files & Folders via Lazy Windows Search COM (ADODB/Search.CollatorDSO) + Fallback ----
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct GUID {
+        data1: u32,
+        data2: u16,
+        data3: u16,
+        data4: [u8; 8],
+    }
+
+    const IID_NULL: GUID = GUID { data1: 0, data2: 0, data3: 0, data4: [0; 8] };
+    const IID_IDISPATCH: GUID = GUID {
+        data1: 0x0002_0400,
+        data2: 0x0000,
+        data3: 0x0000,
+        data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
+    };
+
+    #[cfg(target_pointer_width = "64")]
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Variant {
+        vt: u16,
+        w1: u16,
+        w2: u16,
+        w3: u16,
+        data: [u64; 2],
+    }
+    #[cfg(target_pointer_width = "32")]
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Variant {
+        vt: u16,
+        w1: u16,
+        w2: u16,
+        w3: u16,
+        data: [u64; 1],
+    }
+    impl Variant {
+        fn empty() -> Self {
+            unsafe { zeroed() }
+        }
+        fn i4(v: i32) -> Self {
+            let mut var = Self::empty();
+            var.vt = 3; // VT_I4
+            var.data[0] = v as u32 as u64;
+            var
+        }
+    }
+
+    #[repr(C)]
+    struct DISPPARAMS {
+        rgvarg: *mut Variant,
+        rgdispid_named_args: *mut i32,
+        c_args: u32,
+        c_named_args: u32,
+    }
+
+    #[repr(C)]
+    struct IDispatchVtbl {
+        query_interface: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> i32,
+        add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+        release: unsafe extern "system" fn(*mut c_void) -> u32,
+        get_type_info_count: unsafe extern "system" fn(*mut c_void, *mut u32) -> i32,
+        get_type_info: unsafe extern "system" fn(*mut c_void, u32, u32, *mut *mut c_void) -> i32,
+        get_ids_of_names: unsafe extern "system" fn(*mut c_void, *const GUID, *const *const u16, u32, u32, *mut i32) -> i32,
+        invoke: unsafe extern "system" fn(
+            *mut c_void,
+            i32,
+            *const GUID,
+            u32,
+            u16,
+            *mut DISPPARAMS,
+            *mut Variant,
+            *mut c_void,
+            *mut u32,
+        ) -> i32,
+    }
+
+    struct ComFns {
+        co_init: unsafe extern "system" fn(*mut c_void, u32) -> i32,
+        co_uninit: unsafe extern "system" fn(),
+        clsid_from_progid: unsafe extern "system" fn(*const u16, *mut GUID) -> i32,
+        co_create: unsafe extern "system" fn(*const GUID, *mut c_void, u32, *const GUID, *mut *mut c_void) -> i32,
+        sys_alloc: unsafe extern "system" fn(*const u16) -> *mut u16,
+        sys_free: unsafe extern "system" fn(*mut u16),
+        sys_len: unsafe extern "system" fn(*const u16) -> u32,
+        var_clear: unsafe extern "system" fn(*mut Variant) -> i32,
+    }
+
+    static OLE32_MOD: AtomicIsize = AtomicIsize::new(0);
+    static OLEAUT32_MOD: AtomicIsize = AtomicIsize::new(0);
+
+    fn load_com_fns() -> Option<ComFns> {
+        unsafe {
+            let mut o32 = OLE32_MOD.load(Ordering::Relaxed);
+            if o32 == 0 {
+                o32 = LoadLibraryA(b"ole32.dll\0".as_ptr());
+                if o32 == 0 {
+                    return None;
+                }
+                OLE32_MOD.store(o32, Ordering::Relaxed);
+            }
+            let mut oa = OLEAUT32_MOD.load(Ordering::Relaxed);
+            if oa == 0 {
+                oa = LoadLibraryA(b"oleaut32.dll\0".as_ptr());
+                if oa == 0 {
+                    return None;
+                }
+                OLEAUT32_MOD.store(oa, Ordering::Relaxed);
+            }
+            let g = |m: isize, name: &[u8]| -> Option<usize> {
+                let p = GetProcAddress(m, name.as_ptr());
+                if p == 0 { None } else { Some(p) }
+            };
+            Some(ComFns {
+                co_init: std::mem::transmute(g(o32, b"CoInitializeEx\0")?),
+                co_uninit: std::mem::transmute(g(o32, b"CoUninitialize\0")?),
+                clsid_from_progid: std::mem::transmute(g(o32, b"CLSIDFromProgID\0")?),
+                co_create: std::mem::transmute(g(o32, b"CoCreateInstance\0")?),
+                sys_alloc: std::mem::transmute(g(oa, b"SysAllocString\0")?),
+                sys_free: std::mem::transmute(g(oa, b"SysFreeString\0")?),
+                sys_len: std::mem::transmute(g(oa, b"SysStringLen\0")?),
+                var_clear: std::mem::transmute(g(oa, b"VariantClear\0")?),
+            })
+        }
+    }
+
+    struct DispGuard(*mut c_void);
+    impl Drop for DispGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    let vtbl = *(self.0 as *mut *const IDispatchVtbl);
+                    ((*vtbl).release)(self.0);
+                }
+                self.0 = null_mut();
+            }
+        }
+    }
+
+    struct VarGuard<'a> {
+        var: Variant,
+        com: &'a ComFns,
+    }
+    impl<'a> Drop for VarGuard<'a> {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = (self.com.var_clear)(&mut self.var);
+            }
+        }
+    }
+
+    struct ComScope<'a> {
+        com: &'a ComFns,
+        active: bool,
+    }
+    impl<'a> Drop for ComScope<'a> {
+        fn drop(&mut self) {
+            if self.active {
+                unsafe {
+                    (self.com.co_uninit)();
+                }
+            }
+        }
+    }
+
+    fn disp_invoke(
+        obj: *mut c_void,
+        name: &str,
+        flags: u16,
+        args: &mut [Variant],
+        com: &ComFns,
+    ) -> Option<Variant> {
+        if obj.is_null() {
+            return None;
+        }
+        let wname = to_wide(name);
+        let name_ptr = wname.as_ptr();
+        let mut dispid: i32 = 0;
+        let mut dp = DISPPARAMS {
+            rgvarg: if args.is_empty() { null_mut() } else { args.as_mut_ptr() },
+            rgdispid_named_args: null_mut(),
+            c_args: args.len() as u32,
+            c_named_args: 0,
+        };
+        let mut res = Variant::empty();
+        unsafe {
+            let vtbl = *(obj as *mut *const IDispatchVtbl);
+            let hr1 = ((*vtbl).get_ids_of_names)(obj, &IID_NULL, &name_ptr, 1, 0x0400, &mut dispid);
+            if hr1 < 0 {
+                return None;
+            }
+            let hr2 = ((*vtbl).invoke)(obj, dispid, &IID_NULL, 0x0400, flags, &mut dp, &mut res, null_mut(), null_mut());
+            if hr2 < 0 {
+                let _ = (com.var_clear)(&mut res);
+                return None;
+            }
+        }
+        Some(res)
+    }
+
+    fn bstr_var(s: &str, com: &ComFns) -> Variant {
+        let w = to_wide(s);
+        let mut var = Variant::empty();
+        unsafe {
+            let b = (com.sys_alloc)(w.as_ptr());
+            if !b.is_null() {
+                var.vt = 8; // VT_BSTR
+                var.data[0] = b as usize as u64;
+            }
+        }
+        var
+    }
+
+    fn var_to_string(var: &Variant, com: &ComFns) -> Option<String> {
+        if var.vt != 8 {
+            return None;
+        }
+        let ptr = var.data[0] as usize as *const u16;
+        if ptr.is_null() {
+            return None;
+        }
+        unsafe {
+            let len = (com.sys_len)(ptr) as usize;
+            let slice = std::slice::from_raw_parts(ptr, len.min(1024));
+            Some(String::from_utf16_lossy(slice))
+        }
+    }
+
+    fn var_take_dispatch(var: &mut Variant) -> Option<DispGuard> {
+        if var.vt != 9 {
+            return None;
+        }
+        let p = var.data[0] as usize as *mut c_void;
+        if p.is_null() {
+            return None;
+        }
+        var.vt = 0;
+        var.data[0] = 0;
+        Some(DispGuard(p))
+    }
+
+    fn sanitize_wsearch_term(raw: &str) -> Option<String> {
+        let mut out = String::with_capacity(raw.len().min(64));
+        for ch in raw.chars() {
+            if out.len() >= 60 {
+                break;
+            }
+            if matches!(ch, '%' | '_' | '[' | ']' | ';' | '\\' | '\0' | '\r' | '\n') {
+                continue;
+            }
+            if ch == '\'' {
+                out.push_str("''");
+            } else if !ch.is_control() {
+                out.push(ch);
+            }
+        }
+        let t = out.trim().to_string();
+        if t.is_empty() { None } else { Some(t) }
+    }
+
+    fn query_windows_search_api(raw_query: &str, limit: usize) -> Option<Vec<SearchItem>> {
+        let clean = sanitize_wsearch_term(raw_query)?;
+        let com = load_com_fns()?;
+        let hr_init = unsafe { (com.co_init)(null_mut(), 0) }; // COINIT_MULTITHREADED
+        // S_OK (0) or S_FALSE (1) require matching CoUninitialize; RPC_E_CHANGED_MODE (0x80010106) still lets us proceed
+        let _scope = ComScope {
+            com: &com,
+            active: hr_init == 0 || hr_init == 1,
+        };
+        if hr_init < 0 && hr_init != 0x8001_0106u32 as i32 {
+            return None;
+        }
+
+        let prog = to_wide("ADODB.Connection");
+        let mut clsid = GUID { data1: 0, data2: 0, data3: 0, data4: [0; 8] };
+        let mut raw_conn: *mut c_void = null_mut();
+        unsafe {
+            if (com.clsid_from_progid)(prog.as_ptr(), &mut clsid) < 0 {
+                return None;
+            }
+            if (com.co_create)(&clsid, null_mut(), 1, &IID_IDISPATCH, &mut raw_conn) < 0 || raw_conn.is_null() {
+                return None;
+            }
+        }
+        let conn = DispGuard(raw_conn);
+
+        // Open Search.CollatorDSO
+        let mut open_args = [bstr_var("Provider=Search.CollatorDSO;Extended Properties='Application=Windows';", &com)];
+        let opened = disp_invoke(conn.0, "Open", 1, &mut open_args, &com);
+        unsafe {
+            let _ = (com.var_clear)(&mut open_args[0]);
+        }
+        if let Some(mut v) = opened {
+            unsafe { let _ = (com.var_clear)(&mut v); }
+        } else {
+            return None;
+        }
+
+        // Execute indexed query
+        let sql = format!(
+            "SELECT TOP {} System.ItemName, System.ItemPathDisplay, System.ItemType FROM SYSTEMINDEX WHERE System.ItemName LIKE '%{}%' ORDER BY System.DateModified DESC",
+            limit.max(1).min(8),
+            clean
+        );
+        let mut exec_args = [bstr_var(&sql, &com)];
+        let rs_var = disp_invoke(conn.0, "Execute", 1, &mut exec_args, &com);
+        unsafe {
+            let _ = (com.var_clear)(&mut exec_args[0]);
+        }
+        let mut rs_v = VarGuard { var: rs_var?, com: &com };
+        let rs = var_take_dispatch(&mut rs_v.var)?;
+
+        let mut items = Vec::new();
+        for _ in 0..limit {
+            let eof_v = match disp_invoke(rs.0, "EOF", 2, &mut [], &com) {
+                Some(v) => VarGuard { var: v, com: &com },
+                None => break,
+            };
+            if eof_v.var.vt == 11 && (eof_v.var.data[0] & 0xFFFF) != 0 {
+                break;
+            }
+            let mut fields_v = match disp_invoke(rs.0, "Fields", 2, &mut [], &com) {
+                Some(v) => VarGuard { var: v, com: &com },
+                None => break,
+            };
+            let Some(fields) = var_take_dispatch(&mut fields_v.var) else {
+                break;
+            };
+
+            let read_col = |idx: i32| -> Option<String> {
+                let mut iargs = [Variant::i4(idx)];
+                let mut fv = VarGuard { var: disp_invoke(fields.0, "Item", 2, &mut iargs, &com)?, com: &com };
+                let field = var_take_dispatch(&mut fv.var)?;
+                let val_v = VarGuard { var: disp_invoke(field.0, "Value", 2, &mut [], &com)?, com: &com };
+                var_to_string(&val_v.var, &com)
+            };
+
+            let name = read_col(0).unwrap_or_default();
+            let path = read_col(1).unwrap_or_default();
+            let itype = read_col(2).unwrap_or_default().to_ascii_lowercase();
+            if !name.is_empty() && !path.is_empty() {
+                let is_dir = itype.contains("directory") || itype.contains("folder") || Path::new(&path).is_dir();
+                let parent = Path::new(&path)
+                    .parent()
+                    .and_then(|p| p.to_str())
+                    .unwrap_or("")
+                    .to_string();
+                items.push(SearchItem {
+                    kind: if is_dir { SearchKind::Folder } else { SearchKind::File },
+                    title: name,
+                    subtitle: parent,
+                    target: path,
+                });
+            }
+
+            if let Some(mut v) = disp_invoke(rs.0, "MoveNext", 1, &mut [], &com) {
+                unsafe { let _ = (com.var_clear)(&mut v); }
+            } else {
+                break;
+            }
+        }
+
+        if let Some(mut v) = disp_invoke(rs.0, "Close", 1, &mut [], &com) {
+            unsafe { let _ = (com.var_clear)(&mut v); }
+        }
+        if let Some(mut v) = disp_invoke(conn.0, "Close", 1, &mut [], &com) {
+            unsafe { let _ = (com.var_clear)(&mut v); }
+        }
+        Some(items)
+    }
+
+    fn scan_user_dir(dir: &Path, depth: u8, visited: &mut usize, q_lc: &str, matches: &mut Vec<(u8, SearchItem)>) {
+        if depth == 0 || *visited >= 500 {
+            return;
+        }
+        let Ok(rd) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in rd.flatten() {
+            if *visited >= 500 {
+                break;
+            }
+            *visited += 1;
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if name.starts_with('.') || name.eq_ignore_ascii_case("desktop.ini") {
+                continue;
+            }
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            let is_dir = ft.is_dir();
+            let name_lc = name.to_ascii_lowercase();
+            if let Some(score) = if name_lc == q_lc {
+                Some(0u8)
+            } else if name_lc.starts_with(q_lc) {
+                Some(1u8)
+            } else if name_lc.contains(q_lc) {
+                Some(2u8)
+            } else {
+                None
+            } {
+                let parent = path.parent().and_then(|p| p.to_str()).unwrap_or("").to_string();
+                matches.push((
+                    score,
+                    SearchItem {
+                        kind: if is_dir { SearchKind::Folder } else { SearchKind::File },
+                        title: name.to_string(),
+                        subtitle: parent,
+                        target: path.to_string_lossy().to_string(),
+                    },
+                ));
+            }
+            if is_dir && depth > 1 {
+                scan_user_dir(&path, depth - 1, visited, q_lc, matches);
+            }
+        }
+    }
+
+    fn search_files_and_folders(raw_query: &str, q_lc: &str, out: &mut Vec<SearchItem>, limit: usize) {
+        if let Some(indexed) = query_windows_search_api(raw_query, limit) {
+            out.extend(indexed);
+            return;
+        }
+        // Graceful fallback when WSearch is stopped or unavailable
+        let Ok(profile) = std::env::var("USERPROFILE") else {
+            return;
+        };
+        let mut visited = 0usize;
+        let mut matches: Vec<(u8, SearchItem)> = Vec::new();
+        for sub in ["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"] {
+            let p = Path::new(&profile).join(sub);
+            scan_user_dir(&p, 2, &mut visited, q_lc, &mut matches);
+        }
+        matches.sort_by_key(|m| m.0);
+        for (_, item) in matches.into_iter().take(limit) {
+            out.push(item);
+        }
+    }
+
+    // ---- 4. Web Suggestions via Lazily Loaded winhttp.dll (Zero Process Spawns) ----
+
+    static WINHTTP_MOD: AtomicIsize = AtomicIsize::new(0);
+
+    struct WinHttpFns {
+        open: unsafe extern "system" fn(*const u16, u32, *const u16, *const u16, u32) -> isize,
+        connect: unsafe extern "system" fn(isize, *const u16, u16, u32) -> isize,
+        open_req: unsafe extern "system" fn(isize, *const u16, *const u16, *const u16, *const u16, *const *const u16, u32) -> isize,
+        set_timeouts: unsafe extern "system" fn(isize, i32, i32, i32, i32) -> i32,
+        send_req: unsafe extern "system" fn(isize, *const u16, u32, *mut c_void, u32, u32, usize) -> i32,
+        recv_resp: unsafe extern "system" fn(isize, *mut c_void) -> i32,
+        read_data: unsafe extern "system" fn(isize, *mut c_void, u32, *mut u32) -> i32,
+        close: unsafe extern "system" fn(isize) -> i32,
+    }
+
+    fn load_winhttp() -> Option<WinHttpFns> {
+        unsafe {
+            let mut m = WINHTTP_MOD.load(Ordering::Relaxed);
+            if m == 0 {
+                m = LoadLibraryA(b"winhttp.dll\0".as_ptr());
+                if m == 0 {
+                    return None;
+                }
+                WINHTTP_MOD.store(m, Ordering::Relaxed);
+            }
+            let g = |name: &[u8]| -> Option<usize> {
+                let p = GetProcAddress(m, name.as_ptr());
+                if p == 0 { None } else { Some(p) }
+            };
+            Some(WinHttpFns {
+                open: std::mem::transmute(g(b"WinHttpOpen\0")?),
+                connect: std::mem::transmute(g(b"WinHttpConnect\0")?),
+                open_req: std::mem::transmute(g(b"WinHttpOpenRequest\0")?),
+                set_timeouts: std::mem::transmute(g(b"WinHttpSetTimeouts\0")?),
+                send_req: std::mem::transmute(g(b"WinHttpSendRequest\0")?),
+                recv_resp: std::mem::transmute(g(b"WinHttpReceiveResponse\0")?),
+                read_data: std::mem::transmute(g(b"WinHttpReadData\0")?),
+                close: std::mem::transmute(g(b"WinHttpCloseHandle\0")?),
+            })
+        }
+    }
+
+    struct HttpHandle<'a> {
+        h: isize,
+        api: &'a WinHttpFns,
+    }
+    impl<'a> Drop for HttpHandle<'a> {
+        fn drop(&mut self) {
+            if self.h != 0 {
+                unsafe {
+                    let _ = (self.api.close)(self.h);
+                }
+            }
+        }
+    }
+
+    fn parse_ddg_ac(json: &str, limit: usize) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut rest = json;
+        while out.len() < limit {
+            let Some(pos) = rest.find("\"phrase\"") else {
+                break;
+            };
+            let tail = &rest[pos..];
+            if let Some(phrase) = json_str_val(tail, "phrase") {
+                if !phrase.trim().is_empty() {
+                    out.push(phrase);
+                }
+            }
+            rest = &tail[8..];
+        }
+        out
+    }
+
+    fn fetch_web_suggestions(query: &str, engine: SearchEngine, custom_url: &str, limit: usize) -> Vec<SearchItem> {
+        let Some(api) = load_winhttp() else {
+            return Vec::new();
+        };
+        let ua = to_wide("Searchify/1.2");
+        let host = to_wide("duckduckgo.com");
+        let verb = to_wide("GET");
+        let path = to_wide(&format!("/ac/?q={}", url_encode(query)));
+
+        let session = unsafe { (api.open)(ua.as_ptr(), 4, null(), null(), 0) };
+        let session = if session == 0 {
+            unsafe { (api.open)(ua.as_ptr(), 0, null(), null(), 0) }
+        } else {
+            session
+        };
+        if session == 0 {
+            return Vec::new();
+        }
+        let _s = HttpHandle { h: session, api: &api };
+        unsafe {
+            let _ = (api.set_timeouts)(session, 1500, 1500, 1500, 1500);
+        }
+        let conn = unsafe { (api.connect)(session, host.as_ptr(), 443, 0) };
+        if conn == 0 {
+            return Vec::new();
+        }
+        let _c = HttpHandle { h: conn, api: &api };
+        let req = unsafe { (api.open_req)(conn, verb.as_ptr(), path.as_ptr(), null(), null(), null(), 0x0080_0000) };
+        if req == 0 {
+            return Vec::new();
+        }
+        let _r = HttpHandle { h: req, api: &api };
+        let ok = unsafe {
+            (api.send_req)(req, null(), 0, null_mut(), 0, 0, 0) != 0 && (api.recv_resp)(req, null_mut()) != 0
+        };
+        if !ok {
+            return Vec::new();
+        }
+        let mut buf = Vec::with_capacity(1024);
+        let mut chunk = [0u8; 512];
+        while buf.len() < 8192 {
+            let mut got: u32 = 0;
+            let r = unsafe { (api.read_data)(req, chunk.as_mut_ptr() as *mut c_void, chunk.len() as u32, &mut got) };
+            if r == 0 || got == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..got as usize]);
+        }
+        let text = String::from_utf8_lossy(&buf);
+        let mut out = Vec::new();
+        for phrase in parse_ddg_ac(&text, limit) {
+            let url = engine.url(&url_encode(&phrase), custom_url);
+            out.push(SearchItem {
+                kind: SearchKind::Web,
+                title: phrase,
+                subtitle: format!("Search {}", engine.display_name()),
+                target: url,
+            });
+        }
+        out
+    }
+
+    // ---- Async Short-Lived Worker ----
+
+    pub fn spawn_search(
+        channel: Arc<SearchChannel>,
+        gen: u64,
+        query: String,
+        opts: SearchOptions,
+        engine: SearchEngine,
+        custom_url: String,
+    ) {
+        thread::spawn(move || {
+            let trimmed = query.trim();
+            if trimmed.is_empty() || channel.gen.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            let q_lc = trimmed.to_ascii_lowercase();
+            let mut local_items = Vec::with_capacity(MAX_TOTAL_RESULTS);
+
+            if opts.settings {
+                search_windows_settings(&q_lc, &mut local_items, 2);
+            }
+            if channel.gen.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            if opts.apps && trimmed.len() >= 1 {
+                search_apps(&q_lc, &mut local_items, 3);
+            }
+            if channel.gen.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            if opts.files && trimmed.len() >= 2 {
+                let rem = MAX_TOTAL_RESULTS.saturating_sub(local_items.len()).min(3);
+                if rem > 0 {
+                    search_files_and_folders(trimmed, &q_lc, &mut local_items, rem);
+                }
+            }
+            if channel.gen.load(Ordering::SeqCst) != gen {
+                return;
+            }
+
+            // Publish local results immediately before touching network
+            if !local_items.is_empty() {
+                channel.publish(gen, local_items.clone());
+            }
+
+            if opts.web && trimmed.len() >= 2 {
+                let rem = MAX_TOTAL_RESULTS.saturating_sub(local_items.len()).min(3);
+                if rem > 0 {
+                    let web = fetch_web_suggestions(trimmed, engine, &custom_url, rem);
+                    if channel.gen.load(Ordering::SeqCst) != gen {
+                        return;
+                    }
+                    if !web.is_empty() {
+                        local_items.extend(web);
+                        channel.publish(gen, local_items);
+                        return;
+                    }
+                }
+            }
+            if local_items.is_empty() && channel.gen.load(Ordering::SeqCst) == gen {
+                channel.publish(gen, Vec::new());
+            }
+        });
     }
 }
