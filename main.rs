@@ -1601,20 +1601,20 @@ fn apply_kv_validated(s: &mut Settings, k: &str, v: &str, line_no: usize, warnin
     let vt = v.trim();
     macro_rules! warn_cfg {
         ($($arg:tt)*) => {
-            warnings.push(format!("config line {} ({}): {}", line_no, k, format!($($arg)*)));
+            warnings.push(format!("config line {} ({}): {}", line_no, k, format!($($arg)*)))
         };
     }
     macro_rules! parse_b {
-        ($cur:expr) => {
+        ($cur:expr) => {{
             if let Some(b) = parse_bool_strict(vt) {
                 $cur = b;
             } else {
                 warn_cfg!("invalid bool '{}', keeping default {}", vt, $cur);
             }
-        };
+        }};
     }
     macro_rules! parse_f {
-        ($cur:expr, $lo:expr, $hi:expr) => {
+        ($cur:expr, $lo:expr, $hi:expr) => {{
             match vt.parse::<f32>() {
                 Ok(x) if x.is_finite() => {
                     let c = x.clamp($lo, $hi);
@@ -1623,13 +1623,15 @@ fn apply_kv_validated(s: &mut Settings, k: &str, v: &str, line_no: usize, warnin
                     }
                     $cur = c;
                 }
-                _ => warn_cfg!("invalid float '{}', keeping default {}", vt, $cur),
+                _ => {
+                    warn_cfg!("invalid float '{}', keeping default {}", vt, $cur);
+                }
             }
-        };
+        }};
     }
     macro_rules! parse_u {
-        ($cur:expr, $lo:expr, $hi:expr) => {
-            match vt.parse::<u32>() {
+        ($cur:expr, $ty:ty, $lo:expr, $hi:expr) => {{
+            match vt.parse::<$ty>() {
                 Ok(x) => {
                     let c = x.clamp($lo, $hi);
                     if c != x {
@@ -1637,18 +1639,20 @@ fn apply_kv_validated(s: &mut Settings, k: &str, v: &str, line_no: usize, warnin
                     }
                     $cur = c;
                 }
-                _ => warn_cfg!("invalid integer '{}', keeping default {}", vt, $cur),
+                _ => {
+                    warn_cfg!("invalid integer '{}', keeping default {}", vt, $cur);
+                }
             }
-        };
+        }};
     }
     macro_rules! parse_hex {
-        ($cur:expr) => {
+        ($cur:expr) => {{
             if let Some(c) = parse_hex_rgb(vt) {
                 $cur = c;
             } else {
                 warn_cfg!("invalid hex RGB '{}', keeping #{}", vt, fmt_hex_rgb($cur));
             }
-        };
+        }};
     }
     macro_rules! parse_enum {
         ($valid:expr, $fallback:expr, $dst:expr, $conv:expr) => {{
@@ -1703,7 +1707,7 @@ fn apply_kv_validated(s: &mut Settings, k: &str, v: &str, line_no: usize, warnin
         "show_clear_button" => parse_b!(s.show_clear_button),
         "show_enter_hint" => parse_b!(s.show_enter_hint),
         "idle_opacity_mult" => parse_f!(s.idle_opacity_mult, 0.25, 1.0),
-        "opacity" => parse_u!(s.opacity, 80, 255),
+        "opacity" => parse_u!(s.opacity, u8, 80, 255),
         "corner_radius" => parse_f!(s.corner_radius, 0.0, 40.0),
         "width" => parse_f!(s.width, 220.0, 680.0),
         "height" => parse_f!(s.height, 36.0, 80.0),
@@ -1767,7 +1771,7 @@ fn apply_kv_validated(s: &mut Settings, k: &str, v: &str, line_no: usize, warnin
         "admin_startup_priority" => parse_b!(s.admin_startup_priority),
         "high_priority" => parse_b!(s.high_priority),
         "sleep_when_idle" => parse_b!(s.sleep_when_idle),
-        "sleep_after_secs" => parse_u!(s.sleep_after_secs, 5, 120),
+        "sleep_after_secs" => parse_u!(s.sleep_after_secs, u32, 5, 120),
         "clear_after_search" => parse_b!(s.clear_after_search),
         "refocus_after_search" => parse_b!(s.refocus_after_search),
         "open_direct_urls" => parse_b!(s.open_direct_urls),
