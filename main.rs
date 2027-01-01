@@ -29,6 +29,7 @@ const DEFAULT_GITHUB_REPO: &str = "kercix1/searchify";
 const WIDGET_CLASS: &str = "SearchifyWidgetClass";
 const SETTINGS_CLASS: &str = "SearchifySettingsClass";
 const MENU_CLASS: &str = "SearchifyMenuClass";
+const BLUR_CLASS: &str = "SearchifyBlurClass";
 const SETTINGS_TITLE: &str = "Searchify Settings";
 const STARTUP_TASK_NAME: &str = "Searchify";
 const STARTUP_REG_VALUE: &str = "Searchify";
@@ -47,6 +48,8 @@ const TIMER_SAVE_POS: usize = 3;
 const TIMER_WIND_CHECK: usize = 4;
 const TIMER_PREVIEW_ANIM: usize = 5;
 const TIMER_SEARCH_DEBOUNCE: usize = 6;
+const TIMER_CONFIG_WATCH: usize = 7;
+const TIMER_UPDATE_OK: usize = 8;
 
 // Dark settings palette (exact preserved theme)
 const SIDEBAR_BG: u32 = rgb(25, 25, 25);
@@ -269,6 +272,8 @@ mod win32 {
     pub const WS_MAXIMIZEBOX: u32 = 0x0001_0000;
     pub const WS_CLIPCHILDREN: u32 = 0x0200_0000;
     pub const WS_EX_LAYERED: u32 = 0x0008_0000;
+    pub const WS_EX_TRANSPARENT: u32 = 0x0000_0020;
+    pub const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
     pub const WS_EX_TOPMOST: u32 = 0x0000_0008;
     pub const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
     pub const WS_EX_APPWINDOW: u32 = 0x0004_0000;
@@ -276,6 +281,7 @@ mod win32 {
 
     pub const CS_DBLCLKS: u32 = 0x0008;
     pub const GWLP_HWNDPARENT: i32 = -8;
+    pub const GWL_STYLE: i32 = -16;
     pub const GWL_EXSTYLE: i32 = -20;
 
     pub const SW_HIDE: i32 = 0;
@@ -1499,9 +1505,14 @@ impl Settings {
         self.typing_glow_intensity = self.typing_glow_intensity.clamp(0.0, 1.0);
         self.blur_intensity = self.blur_intensity.clamp(0.0, 1.0);
         self.idle_opacity_mult = self.idle_opacity_mult.clamp(0.25, 1.0);
-        if self.pos_dpi_scale <= 0.1 {
+        if self.pos_dpi_scale <= 0.1 || !self.pos_dpi_scale.is_finite() {
             self.pos_dpi_scale = 1.0;
         }
+    }
+    /// Derived effective blur state so degenerate 0% intensity behaves identically to blur OFF.
+    #[inline]
+    fn effective_blur(&self) -> bool {
+        self.blur_enabled && self.blur_intensity.is_finite() && self.blur_intensity > 0.01
     }
 }
 
@@ -1556,76 +1567,257 @@ fn fmt_hex_rgb(c: u32) -> String {
     format!("{:02X}{:02X}{:02X}", rr(c), gg(c), bb(c))
 }
 
-fn apply_kv(s: &mut Settings, k: &str, v: &str) {
-    match k {
-        "engine" => s.engine = SearchEngine::from_id(v),
-        "custom_engine_url" => s.custom_engine_url = v.to_string(),
-        "use_custom_label" => s.use_custom_label = parse_bool(v),
-        "custom_label" => s.custom_label = v.to_string(),
-        "appearance_style" => s.appearance_style = AppearanceStyle::from_id(v),
-        "blur_enabled" => s.blur_enabled = parse_bool(v),
-        "blur_intensity" => { if let Ok(x) = v.parse() { s.blur_intensity = x; } }
-        "theme_preset" => s.theme_preset = ThemePreset::from_id(v),
-        "custom_bg" => { if let Some(c) = parse_hex_rgb(v) { s.custom_bg = c; } }
-        "custom_text" => { if let Some(c) = parse_hex_rgb(v) { s.custom_text = c; } }
-        "custom_hint" => { if let Some(c) = parse_hex_rgb(v) { s.custom_hint = c; } }
-        "custom_border" => { if let Some(c) = parse_hex_rgb(v) { s.custom_border = c; } }
-        "accent_color" => { if let Some(c) = parse_hex_rgb(v) { s.accent_color = c; } }
-        "tint_icons_accent" => s.tint_icons_accent = parse_bool(v),
-        "text_align" => s.text_align = if v == "center" { TextAlign::Center } else { TextAlign::Left },
-        "font_choice" => s.font_choice = if v == "mono" { FontChoice::Mono } else { FontChoice::Sans },
-        "show_clear_button" => s.show_clear_button = parse_bool(v),
-        "show_enter_hint" => s.show_enter_hint = parse_bool(v),
-        "idle_opacity_mult" => { if let Ok(x) = v.parse() { s.idle_opacity_mult = x; } }
-        "opacity" => { if let Ok(x) = v.parse() { s.opacity = x; } }
-        "corner_radius" => { if let Ok(x) = v.parse() { s.corner_radius = x; } }
-        "width" => { if let Ok(x) = v.parse() { s.width = x; } }
-        "height" => { if let Ok(x) = v.parse() { s.height = x; } }
-        "font_size" => { if let Ok(x) = v.parse() { s.font_size = x; } }
-        "padding_x" => { if let Ok(x) = v.parse() { s.padding_x = x; } }
-        "show_border" => s.show_border = parse_bool(v),
-        "border_width" => { if let Ok(x) = v.parse() { s.border_width = x; } }
-        "show_search_icon" => s.show_search_icon = parse_bool(v),
-        "show_submit_arrow" => s.show_submit_arrow = parse_bool(v),
-        "animations_enabled" => s.animations_enabled = parse_bool(v),
-        "anim_style" => s.anim_style = AnimStyle::from_id(v),
-        "anim_speed" => { if let Ok(x) = v.parse() { s.anim_speed = x; } }
-        "hover_glow" => s.hover_glow = parse_bool(v),
-        "focus_glow" => s.focus_glow = parse_bool(v),
-        "submit_bounce" => s.submit_bounce = parse_bool(v),
-        "icon_animations" => s.icon_animations = parse_bool(v),
-        "typing_anim_enabled" => s.typing_anim_enabled = parse_bool(v),
-        "typing_anim_style" => s.typing_anim_style = TypingAnimStyle::from_id(v),
-        "typing_bar_pos" => s.typing_bar_pos = TypingBarPos::from_id(v),
-        "typing_anim_color" => { if let Some(c) = parse_hex_rgb(v) { s.typing_anim_color = c; } }
-        "typing_bar_thickness" => { if let Ok(x) = v.parse() { s.typing_bar_thickness = x; } }
-        "typing_glow_intensity" => { if let Ok(x) = v.parse() { s.typing_glow_intensity = x; } }
-        "window_layer" => s.window_layer = WindowLayer::from_id(v),
-        "keep_visible_win_d" => s.keep_visible_win_d = parse_bool(v),
-        "locked" => s.locked = parse_bool(v),
-        "remember_position" => s.remember_position = parse_bool(v),
-        "show_in_taskbar" => s.show_in_taskbar = parse_bool(v),
-        "pos_x" => s.pos_x = v.parse().ok(),
-        "pos_y" => s.pos_y = v.parse().ok(),
-        "pos_dpi_scale" => { if let Ok(x) = v.parse() { s.pos_dpi_scale = x; } }
-        "launch_at_login" => s.launch_at_login = parse_bool(v),
-        "fast_startup" => s.fast_startup = parse_bool(v),
-        "admin_startup_priority" => s.admin_startup_priority = parse_bool(v),
-        "high_priority" => s.high_priority = parse_bool(v),
-        "sleep_when_idle" => s.sleep_when_idle = parse_bool(v),
-        "sleep_after_secs" => { if let Ok(x) = v.parse() { s.sleep_after_secs = x; } }
-        "clear_after_search" => s.clear_after_search = parse_bool(v),
-        "refocus_after_search" => s.refocus_after_search = parse_bool(v),
-        "open_direct_urls" => s.open_direct_urls = parse_bool(v),
-        "auto_update" => s.auto_update = parse_bool(v),
-        "auto_install_updates" => s.auto_install_updates = parse_bool(v),
-        "search_results_enabled" => s.search_results_enabled = parse_bool(v),
-        "results_apps" => s.results_apps = parse_bool(v),
-        "results_files" => s.results_files = parse_bool(v),
-        "results_settings" => s.results_settings = parse_bool(v),
-        "results_web" => s.results_web = parse_bool(v),
-        _ => {}
+fn parse_bool_strict(v: &str) -> Option<bool> {
+    match v.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" => Some(true),
+        "0" | "false" | "no" => Some(false),
+        _ => None,
     }
+}
+
+fn config_file_stamp() -> Option<(u64, u64)> {
+    let meta = fs::metadata(config_path()).ok()?;
+    let len = meta.len();
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs().wrapping_mul(1_000_000_000).wrapping_add(d.subsec_nanos() as u64))
+        .unwrap_or(0);
+    Some((mtime, len))
+}
+
+static LAST_SAVED_CFG_STAMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static LAST_CFG_WARNINGS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn pack_stamp(s: Option<(u64, u64)>) -> u64 {
+    match s {
+        Some((t, l)) => t ^ l.rotate_left(17),
+        None => 0,
+    }
+}
+
+fn apply_kv_validated(s: &mut Settings, k: &str, v: &str, line_no: usize, warnings: &mut Vec<String>) {
+    let vt = v.trim();
+    macro_rules! warn_cfg {
+        ($($arg:tt)*) => {
+            warnings.push(format!("config line {} ({}): {}", line_no, k, format!($($arg)*)));
+        };
+    }
+    macro_rules! parse_b {
+        ($cur:expr) => {
+            if let Some(b) = parse_bool_strict(vt) {
+                $cur = b;
+            } else {
+                warn_cfg!("invalid bool '{}', keeping default {}", vt, $cur);
+            }
+        };
+    }
+    macro_rules! parse_f {
+        ($cur:expr, $lo:expr, $hi:expr) => {
+            match vt.parse::<f32>() {
+                Ok(x) if x.is_finite() => {
+                    let c = x.clamp($lo, $hi);
+                    if (c - x).abs() > 0.0001 {
+                        warn_cfg!("value {} out of range [{}..{}], clamped to {}", x, $lo, $hi, c);
+                    }
+                    $cur = c;
+                }
+                _ => warn_cfg!("invalid float '{}', keeping default {}", vt, $cur),
+            }
+        };
+    }
+    macro_rules! parse_u {
+        ($cur:expr, $lo:expr, $hi:expr) => {
+            match vt.parse::<u32>() {
+                Ok(x) => {
+                    let c = x.clamp($lo, $hi);
+                    if c != x {
+                        warn_cfg!("value {} out of range [{}..{}], clamped to {}", x, $lo, $hi, c);
+                    }
+                    $cur = c;
+                }
+                _ => warn_cfg!("invalid integer '{}', keeping default {}", vt, $cur),
+            }
+        };
+    }
+    macro_rules! parse_hex {
+        ($cur:expr) => {
+            if let Some(c) = parse_hex_rgb(vt) {
+                $cur = c;
+            } else {
+                warn_cfg!("invalid hex RGB '{}', keeping #{}", vt, fmt_hex_rgb($cur));
+            }
+        };
+    }
+    macro_rules! parse_enum {
+        ($valid:expr, $fallback:expr, $dst:expr, $conv:expr) => {{
+            let low = vt.to_ascii_lowercase();
+            if !$valid.iter().any(|&id| id == low) {
+                warn_cfg!("unknown enum value '{}', falling back to '{}'", vt, $fallback);
+            }
+            $dst = $conv(vt);
+        }};
+    }
+
+    match k {
+        "engine" => {
+            let valid = ["duckduckgo", "duckduckgo_noai", "duckduckgonoai", "google", "brave", "startpage", "custom"];
+            parse_enum!(valid, "duckduckgo", s.engine, SearchEngine::from_id);
+        }
+        "custom_engine_url" => s.custom_engine_url = v.replace(['\r', '\n'], ""),
+        "use_custom_label" => parse_b!(s.use_custom_label),
+        "custom_label" => s.custom_label = v.replace(['\r', '\n'], ""),
+        "appearance_style" => {
+            let valid = ["classic", "liquid_glass", "liquidglass", "glass"];
+            parse_enum!(valid, "classic", s.appearance_style, AppearanceStyle::from_id);
+        }
+        "blur_enabled" => parse_b!(s.blur_enabled),
+        "blur_intensity" => parse_f!(s.blur_intensity, 0.0, 1.0),
+        "theme_preset" => {
+            let valid = ["dark_charcoal", "midnight_oled", "midnightoled", "frosted_slate", "frostedslate", "light", "custom"];
+            parse_enum!(valid, "dark_charcoal", s.theme_preset, ThemePreset::from_id);
+        }
+        "custom_bg" => parse_hex!(s.custom_bg),
+        "custom_text" => parse_hex!(s.custom_text),
+        "custom_hint" => parse_hex!(s.custom_hint),
+        "custom_border" => parse_hex!(s.custom_border),
+        "accent_color" => parse_hex!(s.accent_color),
+        "tint_icons_accent" => parse_b!(s.tint_icons_accent),
+        "text_align" => match vt.to_ascii_lowercase().as_str() {
+            "center" => s.text_align = TextAlign::Center,
+            "left" => s.text_align = TextAlign::Left,
+            _ => {
+                warn_cfg!("unknown text_align '{}', falling back to 'left'", vt);
+                s.text_align = TextAlign::Left;
+            }
+        },
+        "font_choice" => match vt.to_ascii_lowercase().as_str() {
+            "mono" => s.font_choice = FontChoice::Mono,
+            "sans" => s.font_choice = FontChoice::Sans,
+            _ => {
+                warn_cfg!("unknown font_choice '{}', falling back to 'sans'", vt);
+                s.font_choice = FontChoice::Sans;
+            }
+        },
+        "show_clear_button" => parse_b!(s.show_clear_button),
+        "show_enter_hint" => parse_b!(s.show_enter_hint),
+        "idle_opacity_mult" => parse_f!(s.idle_opacity_mult, 0.25, 1.0),
+        "opacity" => parse_u!(s.opacity, 80, 255),
+        "corner_radius" => parse_f!(s.corner_radius, 0.0, 40.0),
+        "width" => parse_f!(s.width, 220.0, 680.0),
+        "height" => parse_f!(s.height, 36.0, 80.0),
+        "font_size" => parse_f!(s.font_size, 11.0, 24.0),
+        "padding_x" => parse_f!(s.padding_x, 8.0, 32.0),
+        "show_border" => parse_b!(s.show_border),
+        "border_width" => parse_f!(s.border_width, 0.5, 3.0),
+        "show_search_icon" => parse_b!(s.show_search_icon),
+        "show_submit_arrow" => parse_b!(s.show_submit_arrow),
+        "animations_enabled" => parse_b!(s.animations_enabled),
+        "anim_style" => {
+            let valid = ["fluid", "bouncy", "snappy", "off", "none"];
+            parse_enum!(valid, "fluid", s.anim_style, AnimStyle::from_id);
+        }
+        "anim_speed" => parse_f!(s.anim_speed, 0.4, 2.2),
+        "hover_glow" => parse_b!(s.hover_glow),
+        "focus_glow" => parse_b!(s.focus_glow),
+        "submit_bounce" => parse_b!(s.submit_bounce),
+        "icon_animations" => parse_b!(s.icon_animations),
+        "typing_anim_enabled" => parse_b!(s.typing_anim_enabled),
+        "typing_anim_style" => {
+            let valid = ["wave_pulse", "keystroke_spark", "keystrokespark", "smooth_caret", "smoothcaret", "combined"];
+            parse_enum!(valid, "wave_pulse", s.typing_anim_style, TypingAnimStyle::from_id);
+        }
+        "typing_bar_pos" => {
+            let valid = ["bottom", "top", "border", "fullborder", "full_border"];
+            parse_enum!(valid, "bottom", s.typing_bar_pos, TypingBarPos::from_id);
+        }
+        "typing_anim_color" => parse_hex!(s.typing_anim_color),
+        "typing_bar_thickness" => parse_f!(s.typing_bar_thickness, 1.0, 5.0),
+        "typing_glow_intensity" => parse_f!(s.typing_glow_intensity, 0.0, 1.0),
+        "window_layer" => {
+            let valid = ["desktop_only", "normal", "always_on_top", "alwaysontop"];
+            parse_enum!(valid, "desktop_only", s.window_layer, WindowLayer::from_id);
+        }
+        "keep_visible_win_d" => parse_b!(s.keep_visible_win_d),
+        "locked" => parse_b!(s.locked),
+        "remember_position" => parse_b!(s.remember_position),
+        "show_in_taskbar" => parse_b!(s.show_in_taskbar),
+        "pos_x" => {
+            if vt.is_empty() {
+                s.pos_x = None;
+            } else if let Ok(x) = vt.parse::<i32>() {
+                s.pos_x = Some(x);
+            } else {
+                warn_cfg!("invalid pos_x '{}', ignoring", vt);
+            }
+        }
+        "pos_y" => {
+            if vt.is_empty() {
+                s.pos_y = None;
+            } else if let Ok(y) = vt.parse::<i32>() {
+                s.pos_y = Some(y);
+            } else {
+                warn_cfg!("invalid pos_y '{}', ignoring", vt);
+            }
+        }
+        "pos_dpi_scale" => parse_f!(s.pos_dpi_scale, 0.5, 4.0),
+        "launch_at_login" => parse_b!(s.launch_at_login),
+        "fast_startup" => parse_b!(s.fast_startup),
+        "admin_startup_priority" => parse_b!(s.admin_startup_priority),
+        "high_priority" => parse_b!(s.high_priority),
+        "sleep_when_idle" => parse_b!(s.sleep_when_idle),
+        "sleep_after_secs" => parse_u!(s.sleep_after_secs, 5, 120),
+        "clear_after_search" => parse_b!(s.clear_after_search),
+        "refocus_after_search" => parse_b!(s.refocus_after_search),
+        "open_direct_urls" => parse_b!(s.open_direct_urls),
+        "auto_update" => parse_b!(s.auto_update),
+        "auto_install_updates" => parse_b!(s.auto_install_updates),
+        "search_results_enabled" => parse_b!(s.search_results_enabled),
+        "results_apps" => parse_b!(s.results_apps),
+        "results_files" => parse_b!(s.results_files),
+        "results_settings" => parse_b!(s.results_settings),
+        "results_web" => parse_b!(s.results_web),
+        other => {
+            warn_cfg!("unknown key '{}' ignored", other);
+        }
+    }
+}
+
+fn apply_kv(s: &mut Settings, k: &str, v: &str) {
+    let mut ignored = Vec::new();
+    apply_kv_validated(s, k, v, 0, &mut ignored);
+}
+
+fn parse_settings_validated(text: &str) -> (Settings, Vec<String>) {
+    let mut s = Settings::default();
+    let mut warnings = Vec::new();
+    for (idx, raw_line) in text.lines().enumerate() {
+        let line_no = idx + 1;
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            let key = k.trim();
+            if key.is_empty() {
+                warnings.push(format!("config line {}: empty key ignored", line_no));
+            } else {
+                apply_kv_validated(&mut s, key, v, line_no, &mut warnings);
+            }
+        } else {
+            warnings.push(format!("config line {}: missing '=' separator, ignored", line_no));
+        }
+    }
+    let max_r = s.height * 0.5;
+    if s.corner_radius > max_r {
+        warnings.push(format!(
+            "config clamp (corner_radius): {:.1} exceeds height/2 ({:.1}), clamped",
+            s.corner_radius, max_r
+        ));
+    }
+    s.clamp_all();
+    (s, warnings)
 }
 
 fn json_find_raw<'a>(json: &'a str, key: &str) -> Option<&'a str> {
@@ -1721,17 +1913,12 @@ fn migrate_legacy_json(path: &Path) -> Option<Settings> {
 fn load_settings() -> Settings {
     let cfg = config_path();
     if let Ok(text) = fs::read_to_string(&cfg) {
-        let mut s = Settings::default();
-        for line in text.lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            if let Some((k, v)) = line.split_once('=') {
-                apply_kv(&mut s, k.trim(), v);
-            }
+        let (s, warnings) = parse_settings_validated(&text);
+        LAST_CFG_WARNINGS.store(warnings.len(), Ordering::Relaxed);
+        for w in &warnings {
+            log_diag(w);
         }
-        s.clamp_all();
+        LAST_SAVED_CFG_STAMP.store(pack_stamp(config_file_stamp()), Ordering::Relaxed);
         return s;
     }
     let legacy = legacy_json_path();
@@ -1741,6 +1928,7 @@ fn load_settings() -> Settings {
             return s;
         }
     }
+    LAST_SAVED_CFG_STAMP.store(pack_stamp(config_file_stamp()), Ordering::Relaxed);
     Settings::default()
 }
 
@@ -1836,6 +2024,7 @@ search_results_enabled={}\nresults_apps={}\nresults_files={}\nresults_settings={
         ),
     );
     let _ = fs::write(config_path(), out);
+    LAST_SAVED_CFG_STAMP.store(pack_stamp(config_file_stamp()), Ordering::Relaxed);
 }
 
 // ---------- Lightweight Spring Physics ----------
@@ -2020,6 +2209,371 @@ mod win_startup {
 
 // ---------- Zero-Dep Auto-Updater (curl.exe + kercix1/searchify) ----------
 
+// ---------- Diagnostics & Bug Report Bundle (--diag & Settings button) ----------
+
+mod diagnostics {
+    use super::*;
+
+    #[repr(C)]
+    struct OSVERSIONINFOW {
+        dw_os_version_info_size: u32,
+        dw_major_version: u32,
+        dw_minor_version: u32,
+        dw_build_number: u32,
+        dw_platform_id: u32,
+        sz_csd_version: [u16; 128],
+    }
+
+    #[repr(C)]
+    struct MONITORINFO {
+        cb_size: u32,
+        rc_monitor: RECT,
+        rc_work: RECT,
+        dw_flags: u32,
+    }
+
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmIsCompositionEnabled(pf_enabled: *mut i32) -> i32;
+        fn DwmGetWindowAttribute(
+            hwnd: HWND,
+            dwattribute: u32,
+            pvattribute: *mut c_void,
+            cbattribute: u32,
+        ) -> i32;
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumDisplayMonitors(
+            hdc: HDC,
+            lprc_clip: *const RECT,
+            lpfn_enum: extern "system" fn(isize, HDC, *mut RECT, LPARAM) -> i32,
+            dw_data: LPARAM,
+        ) -> i32;
+        fn GetMonitorInfoW(hmonitor: isize, lpmi: *mut MONITORINFO) -> i32;
+    }
+
+    type RtlGetVersionFn = unsafe extern "system" fn(*mut OSVERSIONINFOW) -> i32;
+
+    fn nt_windows_build() -> String {
+        unsafe {
+            let m = LoadLibraryA(b"ntdll.dll\0".as_ptr());
+            if m != 0 {
+                let p = GetProcAddress(m, b"RtlGetVersion\0".as_ptr());
+                if p != 0 {
+                    let rtl: RtlGetVersionFn = std::mem::transmute(p);
+                    let mut info: OSVERSIONINFOW = zeroed();
+                    info.dw_os_version_info_size = size_of::<OSVERSIONINFOW>() as u32;
+                    if rtl(&mut info) == 0 {
+                        let name = if info.dw_major_version == 10 && info.dw_build_number >= 22000 {
+                            "Windows 11"
+                        } else if info.dw_major_version == 10 {
+                            "Windows 10"
+                        } else {
+                            "Windows"
+                        };
+                        return format!(
+                            "{} ({}.{} build {}, platform {})",
+                            name,
+                            info.dw_major_version,
+                            info.dw_minor_version,
+                            info.dw_build_number,
+                            info.dw_platform_id
+                        );
+                    }
+                }
+            }
+        }
+        "unavailable".to_string()
+    }
+
+    fn dwm_composition_state() -> (i32, bool) {
+        let mut enabled: i32 = 0;
+        let hr = unsafe { DwmIsCompositionEnabled(&mut enabled) };
+        (hr, enabled != 0)
+    }
+
+    fn dwm_get_u32(hwnd: HWND, attr: u32) -> (i32, u32) {
+        let mut val: u32 = 0;
+        let hr = unsafe { DwmGetWindowAttribute(hwnd, attr, &mut val as *mut u32 as *mut c_void, 4) };
+        (hr, val)
+    }
+
+    extern "system" fn monitor_enum_cb(hmon: isize, _hdc: HDC, _rc: *mut RECT, lparam: LPARAM) -> i32 {
+        unsafe {
+            let out = &mut *(lparam as *mut Vec<String>);
+            let mut mi: MONITORINFO = zeroed();
+            mi.cb_size = size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(hmon, &mut mi) != 0 {
+                let primary = (mi.dw_flags & 1) != 0;
+                out.push(format!(
+                    "  monitor[{}]{}: rect=({}, {}, {}, {}) size={}x{} work=({}, {}, {}, {})",
+                    out.len(),
+                    if primary { " [PRIMARY]" } else { "" },
+                    mi.rc_monitor.left,
+                    mi.rc_monitor.top,
+                    mi.rc_monitor.right,
+                    mi.rc_monitor.bottom,
+                    mi.rc_monitor.right - mi.rc_monitor.left,
+                    mi.rc_monitor.bottom - mi.rc_monitor.top,
+                    mi.rc_work.left,
+                    mi.rc_work.top,
+                    mi.rc_work.right,
+                    mi.rc_work.bottom
+                ));
+            }
+        }
+        1
+    }
+
+    fn enum_monitors_info() -> Vec<String> {
+        let mut list: Vec<String> = Vec::new();
+        unsafe {
+            let _ = EnumDisplayMonitors(0, null(), monitor_enum_cb, &mut list as *mut Vec<String> as LPARAM);
+        }
+        list
+    }
+
+    fn describe_hwnd(label: &str, hwnd: HWND) -> String {
+        if hwnd == 0 || unsafe { win32_ext::IsWindow(hwnd) } == 0 {
+            return format!("  {}: <none>", label);
+        }
+        unsafe {
+            let style = get_window_long_ptr(hwnd, GWL_STYLE) as u32;
+            let ex_style = get_window_long_ptr(hwnd, GWL_EXSTYLE) as u32;
+            let vis = win32_ext::IsWindowVisible(hwnd) != 0;
+            let iconic = IsIconic(hwnd) != 0;
+            let dpi = GetDpiForWindow(hwnd);
+            let mut wr = RECT::default();
+            let _ = GetWindowRect(hwnd, &mut wr);
+            let (hr_ncrp, v_ncrp) = dwm_get_u32(hwnd, 2); // DWMWA_NCRENDERING_POLICY
+            let (hr_trans, v_trans) = dwm_get_u32(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED);
+            let (hr_peek, v_peek) = dwm_get_u32(hwnd, DWMWA_EXCLUDED_FROM_PEEK);
+            let (hr_corner, v_corner) = dwm_get_u32(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE);
+            let (hr_border, v_border) = dwm_get_u32(hwnd, DWMWA_BORDER_COLOR);
+            format!(
+                "  {}: hwnd=0x{:X} vis={} iconic={} dpi={} rect=({},{},{},{}) [{}x{}]\n\
+                 \x20   style=0x{:08X} ex_style=0x{:08X}\n\
+                 \x20   DWM NCRP=(hr=0x{:08X}, val={}) TRANS=(hr=0x{:08X}, val={}) PEEK=(hr=0x{:08X}, val={}) CORNER=(hr=0x{:08X}, val={}) BORDER=(hr=0x{:08X}, val=0x{:08X})",
+                label,
+                hwnd,
+                vis,
+                iconic,
+                dpi,
+                wr.left,
+                wr.top,
+                wr.right,
+                wr.bottom,
+                wr.right - wr.left,
+                wr.bottom - wr.top,
+                style,
+                ex_style,
+                hr_ncrp as u32,
+                v_ncrp,
+                hr_trans as u32,
+                v_trans,
+                hr_peek as u32,
+                v_peek,
+                hr_corner as u32,
+                v_corner,
+                hr_border as u32,
+                v_border,
+            )
+        }
+    }
+
+    pub fn build_report(app: Option<&App>, settings: &Settings) -> String {
+        let mut out = String::with_capacity(2048);
+        let (hr_comp, comp_on) = dwm_composition_state();
+        let (bg, tx, hi, br) = settings.colors();
+        let exe = std::env::current_exe()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|_| "<unknown>".to_string());
+        let cfg_stamp = config_file_stamp()
+            .map(|(t, l)| format!("mtime_ns={} bytes={}", t, l))
+            .unwrap_or_else(|| "<missing>".to_string());
+        let monitors = enum_monitors_info();
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+
+        let _ = std::fmt::Write::write_fmt(
+            &mut out,
+            format_args!(
+                "=== {} {} ({}) Diagnostic Snapshot ===\n\
+timestamp_unix: {}\n\
+os: {}\n\
+exe: {}\n\
+config: {} ({})\n\
+config_warnings: {}\n\
+log: {}\n\
+dwm_composition: enabled={} (hr=0x{:08X})\n\
+primary_screen: {}x{}\n\
+monitors ({}):\n{}\n\
+\n[Active Theme & Blur Config]\n\
+  appearance_style: {}\n\
+  theme_preset: {}\n\
+  colors: bg=#{} text=#{} hint=#{} border=#{} accent=#{}\n\
+  blur_enabled: {}\n\
+  blur_intensity: {:.2}\n\
+  eff_blur (effective): {}\n\
+  opacity: {} (idle_mult={:.2})\n\
+  size: {:.0}x{:.0} radius={:.1}\n\
+  window_layer: {}\n\
+  keep_visible_win_d: {}\n\
+  show_in_taskbar: {}\n\
+  search_results_enabled: {}\n\
+  auto_update: {} (auto_install={})\n",
+                APP_NAME,
+                APP_VERSION_LABEL,
+                APP_VERSION,
+                secs,
+                nt_windows_build(),
+                exe,
+                config_path().to_string_lossy(),
+                cfg_stamp,
+                LAST_CFG_WARNINGS.load(Ordering::Relaxed),
+                log_path().to_string_lossy(),
+                comp_on,
+                hr_comp as u32,
+                primary_screen_size().0,
+                primary_screen_size().1,
+                monitors.len(),
+                if monitors.is_empty() { "  <none>".to_string() } else { monitors.join("\n") },
+                settings.appearance_style.id(),
+                settings.theme_preset.id(),
+                fmt_hex_rgb(bg),
+                fmt_hex_rgb(tx),
+                fmt_hex_rgb(hi),
+                fmt_hex_rgb(br),
+                fmt_hex_rgb(settings.accent_color),
+                settings.blur_enabled,
+                settings.blur_intensity,
+                settings.effective_blur(),
+                settings.opacity,
+                settings.idle_opacity_mult,
+                settings.width,
+                settings.height,
+                settings.corner_radius,
+                settings.window_layer.id(),
+                settings.keep_visible_win_d,
+                settings.show_in_taskbar,
+                settings.search_results_enabled,
+                settings.auto_update,
+                settings.auto_install_updates,
+            ),
+        );
+
+        out.push_str("\n[Window & DWM State]\n");
+        if let Some(a) = app {
+            let _ = std::fmt::Write::write_fmt(
+                &mut out,
+                format_args!("  widget_dpi: {:.3} settings_dpi: {:.3} menu_dpi: {:.3}\n", a.widget_dpi, a.settings_dpi, a.menu_dpi),
+            );
+            out.push_str(&describe_hwnd("widget_hwnd", a.widget_hwnd));
+            out.push('\n');
+            out.push_str(&describe_hwnd("widget_blur_hwnd", a.widget_blur_hwnd));
+            out.push('\n');
+            out.push_str(&describe_hwnd("menu_hwnd", a.menu_hwnd));
+            out.push('\n');
+            out.push_str(&describe_hwnd("menu_blur_hwnd", a.menu_blur_hwnd));
+            out.push('\n');
+            out.push_str(&describe_hwnd("settings_hwnd", a.settings_hwnd));
+            out.push('\n');
+        } else {
+            out.push_str("  <headless --diag invocation: no live GUI windows created>\n");
+        }
+        out
+    }
+
+    pub fn write_report_to(path: &Path, report: &str) -> Result<(), String> {
+        fs::write(path, report).map_err(|e| format!("Failed to write diagnostics: {}", e))
+    }
+
+    pub fn default_report_path() -> PathBuf {
+        exe_dir().join("searchify_diag.txt")
+    }
+}
+
+// ---------- Pure-Rust SHA-256 (FIPS 180-4, zero external crates) ----------
+
+fn sha256_hex(data: &[u8]) -> String {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    ];
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ];
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut msg = Vec::with_capacity(data.len() + 72);
+    msg.extend_from_slice(data);
+    msg.push(0x80);
+    while (msg.len() % 64) != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+
+    let mut w = [0u32; 64];
+    for chunk in msg.chunks_exact(64) {
+        for i in 0..16 {
+            let o = i * 4;
+            w[i] = u32::from_be_bytes([chunk[o], chunk[o + 1], chunk[o + 2], chunk[o + 3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+        }
+        let mut a = h[0];
+        let mut b = h[1];
+        let mut c = h[2];
+        let mut d = h[3];
+        let mut e = h[4];
+        let mut f = h[5];
+        let mut g = h[6];
+        let mut hh = h[7];
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+    let mut hex = String::with_capacity(64);
+    for word in h {
+        let _ = std::fmt::Write::write_fmt(&mut hex, format_args!("{:08x}", word));
+    }
+    hex
+}
+
 mod updater {
     use super::*;
 
@@ -2028,9 +2582,9 @@ mod updater {
         Idle,
         Checking,
         UpToDate,
-        Available { version: String, download_url: String, release_url: String },
+        Available { version: String, download_url: String, sha256_url: Option<String>, release_url: String },
         Downloading { version: String },
-        ReadyToApply { version: String, tmp_path: PathBuf },
+        ReadyToApply { version: String, tmp_path: PathBuf, verified_sha256: Option<String> },
         Error(String),
     }
 
@@ -2069,7 +2623,7 @@ mod updater {
         }
         pub fn take_ready(&self) -> Option<(String, PathBuf)> {
             let mut slot = self.phase.lock().ok()?;
-            if let UpdatePhase::ReadyToApply { version, tmp_path } = &*slot {
+            if let UpdatePhase::ReadyToApply { version, tmp_path, .. } = &*slot {
                 let res = (version.clone(), tmp_path.clone());
                 *slot = UpdatePhase::Idle;
                 Some(res)
@@ -2077,6 +2631,19 @@ mod updater {
                 None
             }
         }
+    }
+
+    pub fn health_marker_path() -> PathBuf {
+        exe_dir().join("searchify_update.ok")
+    }
+
+    pub fn mark_update_healthy() {
+        let _ = fs::write(health_marker_path(), b"ok");
+        log_diag("Post-update health check passed (process alive >2.8s).");
+    }
+
+    pub fn clear_health_marker() {
+        let _ = fs::remove_file(health_marker_path());
     }
 
     pub fn cleanup_leftover() {
@@ -2113,8 +2680,40 @@ mod updater {
         false
     }
 
-    fn download_and_verify(url: &str) -> Result<PathBuf, String> {
-        if !url.starts_with("https://github.com/") && !url.starts_with("https://objects.githubusercontent.com/") {
+    fn is_allowed_github_url(url: &str) -> bool {
+        url.starts_with("https://github.com/") || url.starts_with("https://objects.githubusercontent.com/")
+    }
+
+    fn fetch_expected_sha256(sha_url: &str) -> Result<String, String> {
+        if !is_allowed_github_url(sha_url) {
+            return Err("Blocked non-GitHub SHA-256 URL.".to_string());
+        }
+        let mut cmd = Command::new("curl.exe");
+        cmd.args(["-fsSL", "--max-time", "15", "-A", "Searchify-Updater", sha_url])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let out = cmd.output().map_err(|e| format!("Failed to fetch SHA-256: {}", e))?;
+        if !out.status.success() {
+            return Err("Could not download .sha256 checksum asset.".to_string());
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let tok = text
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if tok.len() == 64 && tok.bytes().all(|b| b.is_ascii_hexdigit()) {
+            Ok(tok)
+        } else {
+            Err("Invalid .sha256 checksum format.".to_string())
+        }
+    }
+
+    fn download_and_verify(url: &str, sha256_url: Option<&str>) -> Result<(PathBuf, Option<String>), String> {
+        if !is_allowed_github_url(url) {
             return Err("Blocked non-GitHub download URL.".to_string());
         }
         let tmp = exe_dir().join("searchify_update.tmp");
@@ -2142,7 +2741,36 @@ mod updater {
             log_diag("Update verification failed: downloaded file is not a valid PE executable.");
             return Err("Downloaded file is not a valid Windows .exe.".to_string());
         }
-        Ok(tmp)
+        let actual_sha = sha256_hex(&bytes);
+        let verified = if let Some(surl) = sha256_url {
+            match fetch_expected_sha256(surl) {
+                Ok(expected) => {
+                    if actual_sha != expected {
+                        let _ = fs::remove_file(&tmp);
+                        let m = format!(
+                            "Update SHA-256 mismatch! expected={} actual={}",
+                            expected, actual_sha
+                        );
+                        log_diag(&m);
+                        return Err("SHA-256 verification failed; update aborted.".to_string());
+                    }
+                    log_diag(&format!("Update SHA-256 verified OK: {}", actual_sha));
+                    Some(actual_sha)
+                }
+                Err(e) => {
+                    let _ = fs::remove_file(&tmp);
+                    log_diag(&format!("Update aborted: {}", e));
+                    return Err(e);
+                }
+            }
+        } else {
+            log_diag(&format!(
+                "Update warning: release has no .sha256 asset; proceeding with PE check only (sha256={}).",
+                actual_sha
+            ));
+            None
+        };
+        Ok((tmp, verified))
     }
 
     pub fn spawn_check(state: Arc<UpdateState>, auto_install: bool, startup_delay: bool) {
@@ -2194,13 +2822,16 @@ mod updater {
             };
             let html = json_str_val(&text, "html_url").unwrap_or_default();
             let mut dl = String::new();
+            let mut sha_url: Option<String> = None;
             let mut search = text.as_str();
             while let Some(pos) = search.find("\"browser_download_url\"") {
                 let tail = &search[pos..];
                 if let Some(u) = json_str_val(tail, "browser_download_url") {
-                    if u.to_ascii_lowercase().ends_with(".exe") {
+                    let low = u.to_ascii_lowercase();
+                    if dl.is_empty() && low.ends_with(".exe") {
                         dl = u;
-                        break;
+                    } else if sha_url.is_none() && (low.ends_with(".exe.sha256") || low.ends_with(".sha256")) {
+                        sha_url = Some(u);
                     }
                 }
                 search = &tail[22..];
@@ -2213,10 +2844,10 @@ mod updater {
             }
             if auto_install && !dl.is_empty() {
                 state.set_phase(UpdatePhase::Downloading { version: tag.clone() });
-                match download_and_verify(&dl) {
-                    Ok(tmp_path) => {
+                match download_and_verify(&dl, sha_url.as_deref()) {
+                    Ok((tmp_path, verified_sha256)) => {
                         state.busy.store(false, Ordering::SeqCst);
-                        state.set_phase(UpdatePhase::ReadyToApply { version: tag, tmp_path });
+                        state.set_phase(UpdatePhase::ReadyToApply { version: tag, tmp_path, verified_sha256 });
                     }
                     Err(e) => {
                         state.busy.store(false, Ordering::SeqCst);
@@ -2225,21 +2856,26 @@ mod updater {
                 }
             } else {
                 state.busy.store(false, Ordering::SeqCst);
-                state.set_phase(UpdatePhase::Available { version: tag, download_url: dl, release_url: html });
+                state.set_phase(UpdatePhase::Available {
+                    version: tag,
+                    download_url: dl,
+                    sha256_url: sha_url,
+                    release_url: html,
+                });
             }
         });
     }
 
-    pub fn spawn_download(state: Arc<UpdateState>, version: String, url: String) {
+    pub fn spawn_download(state: Arc<UpdateState>, version: String, url: String, sha256_url: Option<String>) {
         if state.busy.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
             return;
         }
         thread::spawn(move || {
             state.set_phase(UpdatePhase::Downloading { version: version.clone() });
-            match download_and_verify(&url) {
-                Ok(tmp_path) => {
+            match download_and_verify(&url, sha256_url.as_deref()) {
+                Ok((tmp_path, verified_sha256)) => {
                     state.busy.store(false, Ordering::SeqCst);
-                    state.set_phase(UpdatePhase::ReadyToApply { version, tmp_path });
+                    state.set_phase(UpdatePhase::ReadyToApply { version, tmp_path, verified_sha256 });
                 }
                 Err(e) => {
                     state.busy.store(false, Ordering::SeqCst);
@@ -2249,14 +2885,64 @@ mod updater {
         });
     }
 
+    /// Backs up the running binary to `searchify.exe.bak`, atomically swaps the verified
+    /// temp file into place, launches with `--post-update-check` via a hidden detached
+    /// watchdog (CREATE_NO_WINDOW), and automatically rolls back to `.bak` if the new
+    /// binary exits abnormally within 3 seconds without writing its healthy marker.
     pub fn launch_apply_script(tmp_path: &Path) -> Result<(), String> {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let exe_name = exe
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("searchify.exe")
+            .to_string();
+        let bak = exe_dir().join("searchify.exe.bak");
+        let health = health_marker_path();
+        let log = log_path();
         let bat = exe_dir().join("searchify_apply.bat");
         let script = format!(
-            "@echo off\r\nping -n 2 127.0.0.1 >nul\r\nmove /Y \"{}\" \"{}\" >nul\r\nstart \"\" \"{}\"\r\ndel \"%~f0\"\r\n",
+            "@echo off\r\n\
+setlocal\r\n\
+set \"EXE={}\"\r\n\
+set \"BAK={}\"\r\n\
+set \"TMP={}\"\r\n\
+set \"HEALTH={}\"\r\n\
+set \"LOG={}\"\r\n\
+ping -n 2 127.0.0.1 >nul\r\n\
+if not exist \"%TMP%\" (\r\n\
+  echo [update] temp binary missing >> \"%LOG%\"\r\n\
+  goto :cleanup\r\n\
+)\r\n\
+if exist \"%HEALTH%\" del /F /Q \"%HEALTH%\" >nul 2>&1\r\n\
+copy /Y \"%EXE%\" \"%BAK%\" >nul 2>&1\r\n\
+move /Y \"%TMP%\" \"%EXE%\" >nul 2>&1\r\n\
+if errorlevel 1 (\r\n\
+  echo [update] atomic swap failed >> \"%LOG%\"\r\n\
+  goto :cleanup\r\n\
+)\r\n\
+start \"\" \"%EXE%\" --post-update-check\r\n\
+ping -n 4 127.0.0.1 >nul\r\n\
+if exist \"%HEALTH%\" (\r\n\
+  del /F /Q \"%HEALTH%\" >nul 2>&1\r\n\
+  goto :cleanup\r\n\
+)\r\n\
+tasklist /FI \"IMAGENAME eq {}\" 2>nul | find /I \"{}\" >nul\r\n\
+if errorlevel 1 (\r\n\
+  echo [update] new binary exited within 3s without health marker; rolling back to .bak >> \"%LOG%\"\r\n\
+  if exist \"%BAK%\" (\r\n\
+    move /Y \"%BAK%\" \"%EXE%\" >nul 2>&1\r\n\
+    start \"\" \"%EXE%\"\r\n\
+  )\r\n\
+)\r\n\
+:cleanup\r\n\
+del \"%~f0\" >nul 2>&1\r\n",
+            exe.to_string_lossy(),
+            bak.to_string_lossy(),
             tmp_path.to_string_lossy(),
-            exe.to_string_lossy(),
-            exe.to_string_lossy(),
+            health.to_string_lossy(),
+            log.to_string_lossy(),
+            exe_name,
+            exe_name,
         );
         let mut f = fs::File::create(&bat).map_err(|e| e.to_string())?;
         f.write_all(script.as_bytes()).map_err(|e| e.to_string())?;
@@ -2279,11 +2965,12 @@ mod updater {
 // ---------- Part 2: Pure Win32 SDF & GDI Software Canvas ----------
 
 mod win32_ext {
-    use super::win32::{HDC, HFONT, HGDIOBJ, HWND, SIZE};
+    use super::win32::{HBRUSH, HDC, HFONT, HGDIOBJ, HWND, RECT, SIZE};
     #[link(name = "gdi32")]
     extern "system" {
         pub fn GdiFlush() -> i32;
         pub fn GetTextExtentPoint32W(hdc: HDC, lpstring: *const u16, c: i32, lpsize: *mut SIZE) -> i32;
+        pub fn GetStockObject(i: i32) -> HGDIOBJ;
     }
     #[link(name = "user32")]
     extern "system" {
@@ -2295,6 +2982,7 @@ mod win32_ext {
         pub fn GetFocus() -> HWND;
         pub fn GetClassNameW(hwnd: HWND, lpclassname: *mut u16, nmaxcount: i32) -> i32;
         pub fn SetWindowRgn(hwnd: HWND, hrgn: super::win32::HANDLE, b_redraw: i32) -> i32;
+        pub fn FillRect(hdc: HDC, lprc: *const RECT, hbr: HBRUSH) -> i32;
     }
     pub fn make_font(face: &str, px: i32, weight: i32, cleartype: bool) -> HFONT {
         let mut lf: super::win32::LOGFONTW = unsafe { std::mem::zeroed() };
@@ -2609,7 +3297,8 @@ impl Canvas {
         let lum = (0.2126 * rr(base_col) as f32 + 0.7152 * gg(base_col) as f32 + 0.0722 * bb(base_col) as f32) / 255.0;
         let is_light = lum > 0.55;
 
-        let body_alpha = if blur_enabled {
+        let eff_blur = blur_enabled && bi > 0.01;
+        let body_alpha = if eff_blur {
             if is_light {
                 (0.32 + 0.28 * bi) * (0.45 + 0.55 * op)
             } else {
@@ -2769,7 +3458,7 @@ impl Canvas {
                 col = lerp_rgb(col, c3, g3 * 0.60);
                 if !blur_enabled {
                     // Subtle sharp diagonal bands to visibly contrast blur OFF vs blur ON
-                    let band = ((u * 14.0 + v * 4.0).sin() * 0.5 + 0.5);
+                    let band = (u * 14.0 + v * 4.0).sin() * 0.5 + 0.5;
                     if band > 0.72 {
                         col = lerp_rgb(col, rgb(255, 255, 255), 0.10);
                     }
@@ -3327,7 +4016,14 @@ fn configure_dwm_settings_dark(hwnd: HWND) {
     }
 }
 
-// ---- Native Windows GPU Compositor Blur (Lazy SetWindowCompositionAttribute + Rounded HRGN) ----
+// ---- Native Windows GPU Compositor Blur (Dedicated Non-Layered Rounded Backdrop HWND) ----
+//
+// Applying SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND) directly to a
+// WS_EX_LAYERED (UpdateLayeredWindow) window causes Windows 10/11 DWM to ignore SetWindowRgn
+// and per-pixel alpha, filling the entire padded bounding rectangle with a dark box and 90° corners.
+// Instead, we keep widget_hwnd/menu_hwnd purely WS_EX_LAYERED and place a lightweight, unactivated,
+// non-layered WS_POPUP backdrop HWND immediately beneath it with ACCENT_ENABLE_BLURBEHIND clipped
+// tightly to CreateRoundRectRgn (created lazily only when blur is enabled & intensity > 0%).
 
 mod compositor {
     use super::*;
@@ -3336,13 +4032,17 @@ mod compositor {
     const WCA_ACCENT_POLICY: u32 = 19;
     const ACCENT_DISABLED: u32 = 0;
     const ACCENT_ENABLE_BLURBEHIND: u32 = 3;
-    const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
+    const DWMWA_NCRENDERING_POLICY: u32 = 2;
+    const DWMNCRP_DISABLED: i32 = 1;
+    const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
+    const BLACK_BRUSH: i32 = 4;
+    const HTTRANSPARENT: isize = -1;
 
     #[repr(C)]
     struct AccentPolicy {
         accent_state: u32,
         accent_flags: u32,
-        gradient_color: u32, // 0xAABBGGRR
+        gradient_color: u32,
         animation_id: u32,
     }
 
@@ -3357,7 +4057,6 @@ mod compositor {
 
     static SWCA_PTR: AtomicUsize = AtomicUsize::new(0);
     static SWCA_PROBED: AtomicBool = AtomicBool::new(false);
-    static ACRYLIC_FALLBACK_LOGGED: AtomicBool = AtomicBool::new(false);
 
     fn get_swca() -> Option<SetWcaFn> {
         if !SWCA_PROBED.load(Ordering::Acquire) {
@@ -3383,49 +4082,35 @@ mod compositor {
         }
     }
 
-    fn make_acrylic_tint(base_col: u32, intensity: f32) -> u32 {
-        let t = intensity.clamp(0.0, 1.0);
-        let lum = (0.2126 * rr(base_col) as f32 + 0.7152 * gg(base_col) as f32 + 0.0722 * bb(base_col) as f32) / 255.0;
-        // Keep alpha >= 0x04 and <= 0x6E (Windows Acrylic rejects 0 and looks opaque near 255)
-        let alpha = if lum > 0.55 {
-            (14.0 + t * 82.0).round() as u32
-        } else {
-            (8.0 + t * 68.0).round() as u32
+    pub unsafe extern "system" fn blur_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        match msg {
+            WM_ERASEBKGND => 1,
+            WM_PAINT => {
+                let mut ps: PAINTSTRUCT = zeroed();
+                let hdc = BeginPaint(hwnd, &mut ps);
+                if hdc != 0 {
+                    // Black (0x000000) under extended DWM glass sheet = pure transparent blur surface.
+                    let br = win32_ext::GetStockObject(BLACK_BRUSH);
+                    if br != 0 {
+                        let _ = win32_ext::FillRect(hdc, &ps.rc_paint, br);
+                    }
+                }
+                EndPaint(hwnd, &ps);
+                0
+            }
+            WM_NCHITTEST => HTTRANSPARENT,
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
         }
-        .clamp(4, 110);
-        (alpha << 24) | ((bb(base_col) as u32) << 16) | ((gg(base_col) as u32) << 8) | (rr(base_col) as u32)
     }
 
-    pub fn apply_backdrop_blur(hwnd: HWND, enabled: bool, intensity: f32, base_col: u32) {
-        if hwnd == 0 {
-            return;
-        }
+    fn apply_blur_policy(hwnd: HWND, enabled: bool) {
         let Some(swca) = get_swca() else {
             return;
         };
-        if !enabled {
-            let mut pol = AccentPolicy {
-                accent_state: ACCENT_DISABLED,
-                accent_flags: 0,
-                gradient_color: 0,
-                animation_id: 0,
-            };
-            let mut data = WindowCompositionAttribData {
-                attrib: WCA_ACCENT_POLICY,
-                pv_data: &mut pol as *mut AccentPolicy as *mut c_void,
-                cb_data: size_of::<AccentPolicy>(),
-            };
-            unsafe {
-                let _ = swca(hwnd, &mut data);
-            }
-            return;
-        }
-
-        let tint = make_acrylic_tint(base_col, intensity);
         let mut pol = AccentPolicy {
-            accent_state: ACCENT_ENABLE_ACRYLICBLURBEHIND,
+            accent_state: if enabled { ACCENT_ENABLE_BLURBEHIND } else { ACCENT_DISABLED },
             accent_flags: 0,
-            gradient_color: tint,
+            gradient_color: 0,
             animation_id: 0,
         };
         let mut data = WindowCompositionAttribData {
@@ -3433,53 +4118,191 @@ mod compositor {
             pv_data: &mut pol as *mut AccentPolicy as *mut c_void,
             cb_data: size_of::<AccentPolicy>(),
         };
-        let ok = unsafe { swca(hwnd, &mut data) };
-        if ok == 0 {
-            if !ACRYLIC_FALLBACK_LOGGED.swap(true, Ordering::Relaxed) {
-                log_diag("Acrylic blur unsupported; falling back to ACCENT_ENABLE_BLURBEHIND.");
+        unsafe {
+            let _ = swca(hwnd, &mut data);
+        }
+    }
+
+    fn configure_blur_hwnd(hwnd: HWND) {
+        unsafe {
+            let one: i32 = 1;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_TRANSITIONS_FORCEDISABLED,
+                &one as *const i32 as *const c_void,
+                4,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_EXCLUDED_FROM_PEEK,
+                &one as *const i32 as *const c_void,
+                4,
+            );
+            let ncrp: i32 = DWMNCRP_DISABLED;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_NCRENDERING_POLICY,
+                &ncrp as *const i32 as *const c_void,
+                4,
+            );
+            let pref: i32 = DWMWCP_DONOTROUND as i32;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                &pref as *const i32 as *const c_void,
+                4,
+            );
+            let no_border: u32 = DWMWA_COLOR_NONE;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                &no_border as *const u32 as *const c_void,
+                4,
+            );
+            let glass = MARGINS {
+                cx_left_width: -1,
+                cx_right_width: -1,
+                cy_top_height: -1,
+                cy_bottom_height: -1,
+            };
+            let _ = DwmExtendFrameIntoClientArea(hwnd, &glass);
+        }
+    }
+
+    fn apply_rounded_rgn_inset(
+        hwnd: HWND,
+        pill: (i32, i32, i32, i32, i32), // x, y, w, h, radius
+        dropdown: Option<(i32, i32, i32, i32, i32)>,
+    ) {
+        unsafe {
+            let (px, py, pw, ph, pr) = pill;
+            if pw <= 2 || ph <= 2 {
+                return;
             }
-            pol.accent_state = ACCENT_ENABLE_BLURBEHIND;
-            pol.gradient_color = 0;
-            unsafe {
-                let _ = swca(hwnd, &mut data);
+            // Inset 1px so blur never peeks outside the anti-aliased SDF edge of the layered window.
+            let pd = ((pr - 1).max(0) * 2).clamp(0, (pw - 2).min(ph - 2));
+            let r1 = CreateRoundRectRgn(px + 1, py + 1, px + pw, py + ph, pd, pd);
+            if r1 == 0 {
+                return;
+            }
+            if let Some((dx, dy, dw, dh, dr)) = dropdown {
+                if dw > 2 && dh > 2 {
+                    let dd = ((dr - 1).max(0) * 2).clamp(0, (dw - 2).min(dh - 2));
+                    let r2 = CreateRoundRectRgn(dx + 1, dy + 1, dx + dw, dy + dh, dd, dd);
+                    if r2 != 0 {
+                        let _ = CombineRgn(r1, r1, r2, RGN_OR);
+                        let _ = DeleteObject(r2);
+                    }
+                }
+            }
+            // On success, Windows owns r1 and deletes it automatically.
+            if win32_ext::SetWindowRgn(hwnd, r1, 1) == 0 {
+                let _ = DeleteObject(r1);
             }
         }
     }
 
-    pub fn apply_rounded_rgn(
-        hwnd: HWND,
-        enabled: bool,
-        pill: (i32, i32, i32, i32, i32), // x, y, w, h, radius
-        dropdown: Option<(i32, i32, i32, i32, i32)>,
-    ) {
-        if hwnd == 0 {
+    pub fn destroy_blur_hwnd(blur_hwnd: &mut HWND) {
+        if *blur_hwnd != 0 {
+            let h = *blur_hwnd;
+            *blur_hwnd = 0;
+            unsafe {
+                let _ = DestroyWindow(h);
+            }
+        }
+    }
+
+    pub fn follow_owner(blur_hwnd: HWND, owner_hwnd: HWND, x: i32, y: i32) {
+        if blur_hwnd == 0 || owner_hwnd == 0 {
             return;
         }
         unsafe {
-            if !enabled {
-                let _ = win32_ext::SetWindowRgn(hwnd, 0, 0);
-                return;
-            }
-            let (px, py, pw, ph, pr) = pill;
-            let pd = (pr * 2).clamp(0, pw.min(ph));
-            let r1 = CreateRoundRectRgn(px, py, px + pw + 1, py + ph + 1, pd, pd);
-            if r1 == 0 {
-                return;
-            }
-            let final_rgn = if let Some((dx, dy, dw, dh, dr)) = dropdown {
-                let dd = (dr * 2).clamp(0, dw.min(dh));
-                let r2 = CreateRoundRectRgn(dx, dy, dx + dw + 1, dy + dh + 1, dd, dd);
-                if r2 != 0 {
-                    let _ = CombineRgn(r1, r1, r2, RGN_OR);
-                    let _ = DeleteObject(r2);
-                }
-                r1
-            } else {
-                r1
+            let _ = SetWindowPos(blur_hwnd, owner_hwnd, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+
+    pub fn place_below_owner(blur_hwnd: HWND, owner_hwnd: HWND) {
+        if blur_hwnd == 0 || owner_hwnd == 0 {
+            return;
+        }
+        unsafe {
+            let _ = SetWindowPos(
+                blur_hwnd,
+                owner_hwnd,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+
+    pub fn sync_blur_backdrop(
+        hinst: HINSTANCE,
+        blur_hwnd: &mut HWND,
+        owner_hwnd: HWND,
+        enabled: bool,
+        intensity: f32,
+        win_x: i32,
+        win_y: i32,
+        win_w: i32,
+        win_h: i32,
+        pill: (i32, i32, i32, i32, i32),
+        dropdown: Option<(i32, i32, i32, i32, i32)>,
+        region_changed: bool,
+        desktop_owner: Option<bool>,
+    ) {
+        if !enabled || intensity <= 0.01 || owner_hwnd == 0 || get_swca().is_none() {
+            destroy_blur_hwnd(blur_hwnd);
+            return;
+        }
+        let created = *blur_hwnd == 0;
+        if created {
+            let cls = to_wide(BLUR_CLASS);
+            let title = to_wide("");
+            let h = unsafe {
+                CreateWindowExW(
+                    WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
+                    cls.as_ptr(),
+                    title.as_ptr(),
+                    WS_POPUP,
+                    win_x,
+                    win_y,
+                    win_w,
+                    win_h,
+                    0,
+                    0,
+                    hinst,
+                    null_mut(),
+                )
             };
-            // On success, Windows owns final_rgn and deletes it automatically.
-            if win32_ext::SetWindowRgn(hwnd, final_rgn, 0) == 0 {
-                let _ = DeleteObject(final_rgn);
+            if h == 0 {
+                return;
+            }
+            *blur_hwnd = h;
+            configure_blur_hwnd(h);
+            apply_blur_policy(h, true);
+        }
+        let h = *blur_hwnd;
+        if created || region_changed {
+            if let Some(keep_win_d) = desktop_owner {
+                set_desktop_owner(h, keep_win_d);
+            }
+            apply_rounded_rgn_inset(h, pill, dropdown);
+        }
+        unsafe {
+            let _ = SetWindowPos(
+                h,
+                owner_hwnd,
+                win_x,
+                win_y,
+                win_w,
+                win_h,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW_FLAG,
+            );
+            if created {
+                let _ = InvalidateRect(h, null(), 1);
             }
         }
     }
@@ -3748,6 +4571,7 @@ enum BtnId {
     ResetPosition,
     ResetDefaults,
     OpenGithubRepo,
+    CopyDiagnostics,
 }
 
 #[derive(Clone, Copy)]
@@ -3907,9 +4731,11 @@ struct App {
     typing_sparks: [(f32, Option<Instant>); 8],
     typing_spark_idx: usize,
 
-    // Cached compositor blur key (avoids redundant DWM calls when idle)
-    widget_blur_key: (bool, u8, u32, i32, i32, i32, i32, i32, i32, i32, i32),
-    menu_blur_key: (bool, u8, u32, i32, i32),
+    // Dedicated non-layered blur backdrop HWNDs (0 when blur is disabled or menu closed)
+    widget_blur_hwnd: HWND,
+    menu_blur_hwnd: HWND,
+    widget_blur_key: (bool, u8, i32, i32, i32, i32, i32, i32, i32, i32),
+    menu_blur_key: (bool, u8, i32, i32),
 
     // Tray & rounded popup menu
     tray_added: bool,
@@ -3954,6 +4780,8 @@ struct App {
     settings_last_edit_rects: (Option<(i32, i32, i32, i32)>, Option<(i32, i32, i32, i32)>, Option<(i32, i32, i32, i32)>),
     settings_hover_tab_tip: Option<(SettingsTab, i32, i32)>,
     settings_scrollbar_drag: Option<(i32, f32)>,
+    settings_diag_msg: String,
+    cfg_hot_reload_warn: usize,
 }
 
 thread_local! {
@@ -4022,8 +4850,10 @@ impl App {
             typing_phase: 0.0,
             typing_sparks: [(0.0, None); 8],
             typing_spark_idx: 0,
-            widget_blur_key: (false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
-            menu_blur_key: (false, 0, 0, 0, 0),
+            widget_blur_hwnd: 0,
+            menu_blur_hwnd: 0,
+            widget_blur_key: (false, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+            menu_blur_key: (false, 0, 0, 0),
             tray_added: false,
             menu_hwnd: 0,
             menu_canvas: Canvas::empty(),
@@ -4064,6 +4894,8 @@ impl App {
             settings_last_edit_rects: (None, None, None),
             settings_hover_tab_tip: None,
             settings_scrollbar_drag: None,
+            settings_diag_msg: String::new(),
+            cfg_hot_reload_warn: LAST_CFG_WARNINGS.load(Ordering::Relaxed),
         }
     }
 
@@ -4326,6 +5158,7 @@ impl App {
         }
 
         // Main pill body: Classic keeps zero top white line; Liquid Glass renders layered optical glass
+        let eff_blur = self.settings.effective_blur();
         if self.settings.appearance_style == AppearanceStyle::LiquidGlass {
             self.widget_canvas.fill_liquid_glass_panel(
                 px,
@@ -4336,7 +5169,7 @@ impl App {
                 dpi,
                 bg_col,
                 base_op,
-                self.settings.blur_enabled,
+                eff_blur,
                 self.settings.blur_intensity,
                 focus_t,
                 accent,
@@ -4346,7 +5179,12 @@ impl App {
                 self.widget_canvas.stroke_round_rect(px, py, fw, fh, r, bw, accent, (focus_t * 0.45 * eff_idle).min(0.6));
             }
         } else {
-            self.widget_canvas.fill_round_rect(px, py, fw, fh, r, bg_col, base_op);
+            let classic_op = if eff_blur {
+                (base_op * (0.76 - self.settings.blur_intensity * 0.24)).clamp(0.46, 0.78)
+            } else {
+                base_op
+            };
+            self.widget_canvas.fill_round_rect(px, py, fw, fh, r, bg_col, classic_op);
             if self.settings.show_border {
                 let bw = (self.settings.border_width * dpi).max(0.75);
                 let bcol = if focus_t > 0.01 {
@@ -4652,13 +5490,18 @@ impl App {
                     dpi,
                     bg_col,
                     panel_op,
-                    self.settings.blur_enabled,
+                    eff_blur,
                     self.settings.blur_intensity,
                     focus_t * 0.35,
                     accent,
                 );
             } else {
-                self.widget_canvas.fill_round_rect(px, panel_y, fw, dd_panel_h, panel_r, bg_col, panel_op);
+                let dd_op = if eff_blur {
+                    (panel_op * (0.80 - self.settings.blur_intensity * 0.22)).clamp(0.50, 0.82)
+                } else {
+                    panel_op
+                };
+                self.widget_canvas.fill_round_rect(px, panel_y, fw, dd_panel_h, panel_r, bg_col, dd_op);
                 if self.settings.show_border {
                     let bw = (self.settings.border_width * dpi).max(0.75);
                     self.widget_canvas.stroke_round_rect(px, panel_y, fw, dd_panel_h, panel_r, bw, border_col, (panel_op + 0.08).min(1.0));
@@ -4792,14 +5635,13 @@ impl App {
             ReleaseDC(0, screen_dc);
         }
 
-        // Sync GPU-compositor blur & rounded clip region ONLY when blur settings or geometry changed
+        // Sync dedicated non-layered rounded blur backdrop HWND right beneath widget_hwnd
         let bi_q = (self.settings.blur_intensity * 100.0).round() as u8;
         let p_rect = (px.round() as i32, py.round() as i32, pw, ph, r.round() as i32);
         let d_rect = dd_blur_rect.unwrap_or((0, 0, 0, 0, 0));
         let key = (
-            self.settings.blur_enabled,
+            eff_blur,
             bi_q,
-            bg_col,
             p_rect.0,
             p_rect.1,
             p_rect.2,
@@ -4809,16 +5651,28 @@ impl App {
             d_rect.3,
             d_rect.4,
         );
-        if key != self.widget_blur_key {
-            let prev_on = self.widget_blur_key.0;
-            let prev_bi = self.widget_blur_key.1;
-            let prev_bg = self.widget_blur_key.2;
-            self.widget_blur_key = key;
-            compositor::apply_rounded_rgn(self.widget_hwnd, self.settings.blur_enabled, p_rect, dd_blur_rect);
-            if self.settings.blur_enabled != prev_on || bi_q != prev_bi || bg_col != prev_bg {
-                compositor::apply_backdrop_blur(self.widget_hwnd, self.settings.blur_enabled, self.settings.blur_intensity, bg_col);
-            }
-        }
+        let region_changed = key != self.widget_blur_key;
+        self.widget_blur_key = key;
+        let desktop_owner = if self.settings.window_layer == WindowLayer::DesktopOnly && self.settings.keep_visible_win_d {
+            Some(true)
+        } else {
+            Some(false)
+        };
+        compositor::sync_blur_backdrop(
+            self.hinstance,
+            &mut self.widget_blur_hwnd,
+            self.widget_hwnd,
+            eff_blur,
+            self.settings.blur_intensity,
+            self.widget_pos_x - pad,
+            self.widget_pos_y - pad,
+            cw,
+            ch,
+            p_rect,
+            dd_blur_rect,
+            region_changed,
+            desktop_owner,
+        );
     }
 
     fn delete_selection(&mut self) -> bool {
@@ -4991,9 +5845,68 @@ impl App {
                 self.settings.keep_visible_win_d,
                 self.settings.show_in_taskbar,
             );
+            if self.widget_blur_hwnd != 0 {
+                let keep_win_d = self.settings.window_layer == WindowLayer::DesktopOnly && self.settings.keep_visible_win_d;
+                set_desktop_owner(self.widget_blur_hwnd, keep_win_d);
+                compositor::place_below_owner(self.widget_blur_hwnd, self.widget_hwnd);
+            }
             self.sync_wind_timer();
         }
         self.render_widget();
+    }
+
+    fn check_config_hot_reload(&mut self) {
+        if self.widget_dragging {
+            return;
+        }
+        let stamp_opt = config_file_stamp();
+        let packed = pack_stamp(stamp_opt);
+        if packed == 0 || packed == LAST_SAVED_CFG_STAMP.load(Ordering::Relaxed) {
+            return;
+        }
+        let text = match fs::read_to_string(config_path()) {
+            Ok(t) if !t.trim().is_empty() => t,
+            _ => return, // Skip mid-write or empty transient file
+        };
+        let (new_s, warnings) = parse_settings_validated(&text);
+        LAST_SAVED_CFG_STAMP.store(packed, Ordering::Relaxed);
+        LAST_CFG_WARNINGS.store(warnings.len(), Ordering::Relaxed);
+        self.cfg_hot_reload_warn = warnings.len();
+        for w in &warnings {
+            log_diag(w);
+        }
+        let prev_layer = self.settings.window_layer;
+        let prev_wind = self.settings.keep_visible_win_d;
+        let prev_taskbar = self.settings.show_in_taskbar;
+        let prev_prio = self.settings.high_priority;
+        let prev_px = self.settings.pos_x;
+        let prev_py = self.settings.pos_y;
+        let prev_search_on = self.settings.search_results_enabled;
+
+        self.settings = new_s;
+        if self.settings.high_priority != prev_prio {
+            apply_priority(self.settings.high_priority);
+        }
+        if prev_search_on && !self.settings.search_results_enabled {
+            self.clear_search_results(true);
+        }
+        if self.settings.pos_x != prev_px || self.settings.pos_y != prev_py {
+            self.init_widget_position();
+        }
+        let re_layer = self.settings.window_layer != prev_layer
+            || self.settings.keep_visible_win_d != prev_wind
+            || self.settings.show_in_taskbar != prev_taskbar;
+        self.apply_widget_config_change(re_layer);
+        if self.menu_hwnd != 0 && unsafe { win32_ext::IsWindowVisible(self.menu_hwnd) } != 0 {
+            self.present_tray_menu();
+        }
+        self.repaint_settings_if_open();
+        log_diag(&format!(
+            "Hot-reloaded searchify.cfg (warnings={}, style={}, eff_blur={})",
+            warnings.len(),
+            self.settings.appearance_style.id(),
+            self.settings.effective_blur(),
+        ));
     }
 
     // ---- Tray Icon & Rounded Popup Menu ----
@@ -5071,7 +5984,7 @@ impl App {
         self.menu_font = win32_ext::make_font("Segoe UI", (13.0 * dpi).round() as i32, FW_NORMAL, false);
         self.menu_font_sm = win32_ext::make_font("Segoe UI", (11.5 * dpi).round() as i32, FW_SEMIBOLD, false);
         self.menu_hover = 1; // Highlight Settings neatly by default
-        self.menu_blur_key = (false, 255, 0, 0, 0);
+        self.menu_blur_key = (false, 255, 0, 0);
         unsafe {
             SetWindowPos(self.menu_hwnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW_FLAG);
             ShowWindow(self.menu_hwnd, SW_SHOW);
@@ -5081,6 +5994,8 @@ impl App {
     }
 
     fn close_tray_menu(&mut self) {
+        compositor::destroy_blur_hwnd(&mut self.menu_blur_hwnd);
+        self.menu_blur_key = (false, 0, 0, 0);
         if self.menu_hwnd != 0 {
             unsafe {
                 ShowWindow(self.menu_hwnd, SW_HIDE);
@@ -5107,6 +6022,7 @@ impl App {
         let (bg_col, _, _, border_col) = self.settings.colors();
         let is_glass = self.settings.appearance_style == AppearanceStyle::LiquidGlass;
         let m_bg = if is_glass { bg_col } else { MENU_BG };
+        let eff_blur = self.settings.effective_blur();
         if is_glass {
             self.menu_canvas.fill_liquid_glass_panel(
                 0.0,
@@ -5117,13 +6033,17 @@ impl App {
                 dpi,
                 m_bg,
                 0.94,
-                self.settings.blur_enabled,
+                eff_blur,
                 self.settings.blur_intensity,
                 0.0,
                 self.settings.accent_color,
             );
         } else {
-            let m_op = if self.settings.blur_enabled { 0.80 } else { 0.99 };
+            let m_op = if eff_blur {
+                (0.80 - self.settings.blur_intensity * 0.22).clamp(0.52, 0.82)
+            } else {
+                0.99
+            };
             self.menu_canvas.fill_round_rect(0.0, 0.0, w as f32, h as f32, mr, m_bg, m_op);
             self.menu_canvas.stroke_round_rect(
                 0.0,
@@ -5132,7 +6052,7 @@ impl App {
                 h as f32,
                 mr,
                 1.0,
-                if self.settings.blur_enabled { border_col } else { rgb(66, 66, 70) },
+                if eff_blur { border_col } else { rgb(66, 66, 70) },
                 0.9,
             );
         }
@@ -5246,13 +6166,29 @@ impl App {
             ReleaseDC(0, screen_dc);
         }
 
-        let bi_q = (self.settings.blur_intensity * 100.0).round() as u8;
-        let mkey = (self.settings.blur_enabled, bi_q, m_bg, w, h);
-        if mkey != self.menu_blur_key {
-            self.menu_blur_key = mkey;
-            compositor::apply_rounded_rgn(self.menu_hwnd, self.settings.blur_enabled, (0, 0, w, h, mr as i32), None);
-            compositor::apply_backdrop_blur(self.menu_hwnd, self.settings.blur_enabled, self.settings.blur_intensity, m_bg);
+        let mut mwr = RECT::default();
+        unsafe {
+            GetWindowRect(self.menu_hwnd, &mut mwr);
         }
+        let bi_q = (self.settings.blur_intensity * 100.0).round() as u8;
+        let mkey = (eff_blur, bi_q, w, h);
+        let region_changed = mkey != self.menu_blur_key;
+        self.menu_blur_key = mkey;
+        compositor::sync_blur_backdrop(
+            self.hinstance,
+            &mut self.menu_blur_hwnd,
+            self.menu_hwnd,
+            eff_blur,
+            self.settings.blur_intensity,
+            mwr.left,
+            mwr.top,
+            w,
+            h,
+            (0, 0, w, h, mr as i32),
+            None,
+            region_changed,
+            None,
+        );
     }
 
     fn menu_hit_row(&self, py: i32) -> i32 {
@@ -5330,6 +6266,8 @@ unsafe extern "system" fn menu_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                     with_app(|app| {
                         app.save_widget_position_now();
                         app.remove_tray_icon();
+                        compositor::destroy_blur_hwnd(&mut app.widget_blur_hwnd);
+                        compositor::destroy_blur_hwnd(&mut app.menu_blur_hwnd);
                         app.close_settings();
                     });
                     PostQuitMessage(0);
@@ -5481,6 +6419,7 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                         app.widget_pos_y = ny;
                         let pad = app.widget_glow_pad();
                         SetWindowPos(app.widget_hwnd, 0, nx - pad, ny - pad, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                        compositor::follow_owner(app.widget_blur_hwnd, app.widget_hwnd, nx - pad, ny - pad);
                     }
                     return;
                 }
@@ -5537,6 +6476,7 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
             with_app(|app| {
                 SetForegroundWindow(hwnd);
                 SetFocus(hwnd);
+                compositor::place_below_owner(app.widget_blur_hwnd, hwnd);
                 app.widget_focused = true;
                 let fx = mx as f32;
                 let fy = my as f32;
@@ -5841,8 +6781,19 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                         {
                             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                             SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                            if app.widget_blur_hwnd != 0 {
+                                ShowWindow(app.widget_blur_hwnd, SW_SHOWNOACTIVATE);
+                                compositor::place_below_owner(app.widget_blur_hwnd, hwnd);
+                            }
                         }
                     });
+                }
+                TIMER_CONFIG_WATCH => {
+                    with_app(|app| app.check_config_hot_reload());
+                }
+                TIMER_UPDATE_OK => {
+                    KillTimer(hwnd, TIMER_UPDATE_OK);
+                    updater::mark_update_healthy();
                 }
                 _ => {}
             }
@@ -5859,6 +6810,8 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
             with_app(|app| {
                 app.save_widget_position_now();
                 app.remove_tray_icon();
+                compositor::destroy_blur_hwnd(&mut app.widget_blur_hwnd);
+                compositor::destroy_blur_hwnd(&mut app.menu_blur_hwnd);
                 app.close_settings();
             });
             PostQuitMessage(0);
@@ -5867,6 +6820,8 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
         WM_DESTROY => {
             with_app(|app| {
                 app.remove_tray_icon();
+                compositor::destroy_blur_hwnd(&mut app.widget_blur_hwnd);
+                compositor::destroy_blur_hwnd(&mut app.menu_blur_hwnd);
                 win32_ext::delete_font(&mut app.widget_font);
                 win32_ext::delete_font(&mut app.widget_hint_font);
                 win32_ext::delete_font(&mut app.widget_meta_font);
@@ -5909,9 +6864,50 @@ fn register_class(hinst: HINSTANCE, name: &str, proc: WNDPROC, hicon: HICON, hic
 }
 
 fn main() {
+    // Handle headless CLI flags before creating any GUI window (zero flash)
+    let args: Vec<String> = std::env::args().collect();
+    let mut is_diag = false;
+    let mut diag_out: Option<PathBuf> = None;
+    let mut is_post_update = false;
+    let mut i = 1usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--diag" => is_diag = true,
+            "--diag-out" => {
+                if i + 1 < args.len() {
+                    diag_out = Some(PathBuf::from(&args[i + 1]));
+                    i += 1;
+                }
+            }
+            "--post-update-check" => is_post_update = true,
+            _ => {}
+        }
+        i += 1;
+    }
+    if is_diag {
+        enable_dpi_awareness();
+        let settings = load_settings();
+        let report = diagnostics::build_report(None, &settings);
+        let out_path = diag_out.unwrap_or_else(diagnostics::default_report_path);
+        match diagnostics::write_report_to(&out_path, &report) {
+            Ok(()) => {
+                log_diag(&format!("Diagnostics written to {}", out_path.to_string_lossy()));
+                clipboard_set(0, &report);
+                std::process::exit(0);
+            }
+            Err(e) => {
+                log_diag(&e);
+                std::process::exit(1);
+            }
+        }
+    }
+
     enable_dpi_awareness();
     enable_dark_mode_menus();
     updater::cleanup_leftover();
+    if is_post_update {
+        updater::clear_health_marker();
+    }
 
     let hinst = unsafe { GetModuleHandleW(null()) };
     let app = App::new(hinst);
@@ -5920,6 +6916,7 @@ fn main() {
 
     register_class(hinst, WIDGET_CLASS, Some(widget_wndproc), icon_lg, icon_sm);
     register_class(hinst, MENU_CLASS, Some(menu_wndproc), icon_lg, icon_sm);
+    register_class(hinst, BLUR_CLASS, Some(compositor::blur_wndproc), 0, 0);
     register_class(hinst, SETTINGS_CLASS, Some(settings_wndproc), icon_lg, icon_sm);
 
     APP.with(|cell| {
@@ -5965,6 +6962,11 @@ fn main() {
         app.render_widget();
         unsafe {
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            // Lightweight config hot-reload metadata watcher (0 threads, ~1 stat per 1.2s)
+            let _ = SetTimer(hwnd, TIMER_CONFIG_WATCH, 1200, 0);
+            if is_post_update {
+                let _ = SetTimer(hwnd, TIMER_UPDATE_OK, 2800, 0);
+            }
         }
         app.sync_wind_timer();
         app.arm_sleep_timer();
@@ -6045,6 +7047,7 @@ const SEARCH_INDEX: &[(&str, &str, SettingsTab)] = &[
     ("searchify.cfg", "Ultra-light flat config file folder", SettingsTab::Advanced),
     ("Reset position", "Move widget back to default top-center", SettingsTab::Advanced),
     ("Reset defaults", "Restore visual & behavior defaults (keeps startup & updates)", SettingsTab::Advanced),
+    ("Diagnostics & Bug Report", "Copy OS/DWM/HWND snapshot and save searchify_diag.txt", SettingsTab::Advanced),
     ("About Searchify", "Version v1.3 zero-dependency Win32 build", SettingsTab::Advanced),
 ];
 
@@ -6637,9 +7640,9 @@ impl App {
                     self.repaint_settings_if_open();
                 }
                 BtnId::DownloadUpdate => {
-                    if let updater::UpdatePhase::Available { version, download_url, .. } = self.updater.phase() {
+                    if let updater::UpdatePhase::Available { version, download_url, sha256_url, .. } = self.updater.phase() {
                         if !download_url.is_empty() {
-                            updater::spawn_download(self.updater.clone(), version, download_url);
+                            updater::spawn_download(self.updater.clone(), version, download_url, sha256_url);
                             self.repaint_settings_if_open();
                         }
                     }
@@ -6649,6 +7652,8 @@ impl App {
                         if updater::launch_apply_script(&tmp).is_ok() {
                             self.save_widget_position_now();
                             self.remove_tray_icon();
+                            compositor::destroy_blur_hwnd(&mut self.widget_blur_hwnd);
+                            compositor::destroy_blur_hwnd(&mut self.menu_blur_hwnd);
                             self.close_settings();
                             unsafe { PostQuitMessage(0); }
                         }
@@ -6669,6 +7674,22 @@ impl App {
                 }
                 BtnId::OpenGithubRepo => {
                     open_url(&format!("https://github.com/{}", DEFAULT_GITHUB_REPO));
+                }
+                BtnId::CopyDiagnostics => {
+                    let report = diagnostics::build_report(Some(self), &self.settings);
+                    let p = diagnostics::default_report_path();
+                    clipboard_set(self.settings_hwnd, &report);
+                    match diagnostics::write_report_to(&p, &report) {
+                        Ok(()) => {
+                            log_diag(&format!("Diagnostics copied & saved to {}", p.to_string_lossy()));
+                            self.settings_diag_msg = "Copied & saved searchify_diag.txt".to_string();
+                        }
+                        Err(e) => {
+                            log_diag(&e);
+                            self.settings_diag_msg = "Copied to clipboard (file save failed)".to_string();
+                        }
+                    }
+                    self.repaint_settings_if_open();
                 }
                 BtnId::ResetPosition => {
                     self.settings.pos_x = None;
@@ -7181,7 +8202,13 @@ impl App {
                             updater::UpdatePhase::UpToDate => format!("Up to date ({})", APP_VERSION_LABEL),
                             updater::UpdatePhase::Available { version, .. } => format!("Update available: {}", version),
                             updater::UpdatePhase::Downloading { version } => format!("Downloading {}...", version),
-                            updater::UpdatePhase::ReadyToApply { version, .. } => format!("{} downloaded and ready to install.", version),
+                            updater::UpdatePhase::ReadyToApply { version, verified_sha256, .. } => {
+                                if verified_sha256.is_some() {
+                                    format!("{} verified (SHA-256) and ready to install.", version)
+                                } else {
+                                    format!("{} downloaded (PE checked) and ready to install.", version)
+                                }
+                            }
                             updater::UpdatePhase::Error(e) => e.clone(),
                         };
                         self.settings_canvas.draw_text_opaque(
@@ -7709,6 +8736,23 @@ impl App {
                     }
                     y += row_h * 2.0 + s(16.0);
 
+                    section_hdr!("Diagnostics & Bug Report");
+                    let dg_h = s(58.0);
+                    let cy = card_bg!(dg_h);
+                    if in_view(cy, dg_h) {
+                        let sub = if !self.settings_diag_msg.is_empty() {
+                            self.settings_diag_msg.clone()
+                        } else if self.cfg_hot_reload_warn > 0 {
+                            format!("OS/DWM/HWND snapshot · {} config warning(s) logged", self.cfg_hot_reload_warn)
+                        } else {
+                            "OS build, DPI, monitors, eff_blur, HWND & DWM state".to_string()
+                        };
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (cy + s(8.0)) as i32, (max_cw - s(144.0)) as i32, s(20.0) as i32, "Diagnostics & Bug Report", self.settings_fonts.body_bold, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (cy + s(29.0)) as i32, (max_cw - s(144.0)) as i32, s(18.0) as i32, &sub, self.settings_fonts.small, if !self.settings_diag_msg.is_empty() { rgb(48, 209, 88) } else { TEXT_MUTED }, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                        chip_btn!(cx0 + max_cw - s(126.0), cy + s(15.0), s(112.0), s(28.0), "Copy Diagnostics", false, HitKind::Button(BtnId::CopyDiagnostics));
+                    }
+                    y += dg_h + s(16.0);
+
                     section_hdr!("About");
                     let ab_h = s(76.0);
                     let cy = card_bg!(ab_h);
@@ -7819,14 +8863,15 @@ impl App {
         let r = (self.settings.corner_radius * dpi).min(ph * 0.5);
         let base_op = self.settings.opacity as f32 / 255.0;
 
-        if is_glass || self.settings.blur_enabled {
+        let eff_blur = self.settings.effective_blur();
+        if is_glass || eff_blur {
             self.settings_canvas.draw_glass_preview_backdrop(
                 x + 1.0,
                 y + 1.0,
                 w - 2.0,
                 h - 2.0,
                 10.0 * dpi,
-                self.settings.blur_enabled,
+                eff_blur,
                 self.settings.blur_intensity,
                 accent,
             );
@@ -7845,7 +8890,7 @@ impl App {
                 dpi,
                 bg_col,
                 base_op,
-                self.settings.blur_enabled,
+                eff_blur,
                 self.settings.blur_intensity,
                 if self.settings_preview_focus { 0.65 } else { 0.0 },
                 accent,

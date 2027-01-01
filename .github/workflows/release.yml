@@ -1,0 +1,69 @@
+name: Release Build (Windows)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Build & Verify searchify.exe
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo registry and target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Cargo check
+        run: cargo check --all-targets
+
+      - name: Cargo clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Cargo build (release)
+        run: cargo build --release
+
+      - name: Smoke test --diag flag
+        shell: pwsh
+        run: |
+          $exe = Join-Path $PWD "target\release\searchify.exe"
+          $out = Join-Path $PWD "target\release\ci_diag.txt"
+          $p = Start-Process -FilePath $exe -ArgumentList @("--diag", "--diag-out", $out) -PassThru -Wait -NoNewWindow
+          if ($p.ExitCode -ne 0) {
+            throw "searchify.exe --diag exited with code $($p.ExitCode)"
+          }
+          if (-not (Test-Path $out)) {
+            throw "Diagnostic output file was not created: $out"
+          }
+          Get-Content $out | Select-Object -First 40
+
+      - name: Generate SHA-256 checksum
+        shell: pwsh
+        run: |
+          $exe = "target\release\searchify.exe"
+          $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  searchify.exe" | Set-Content -Path "target\release\searchify.exe.sha256" -Encoding Ascii -NoNewline
+          Write-Host "SHA-256: $hash"
+
+      - name: Upload searchify.exe and checksum artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: searchify-windows-x64
+          if-no-files-found: error
+          path: |
+            target/release/searchify.exe
+            target/release/searchify.exe.sha256
+            target/release/ci_diag.txt
