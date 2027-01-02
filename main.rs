@@ -352,6 +352,9 @@ mod win32 {
     pub const WM_SETTEXT: u32 = 0x000C;
 
     pub const SPI_GETWORKAREA: u32 = 0x0030;
+    pub const SPI_GETHIGHCONTRAST: u32 = 0x0042;
+    pub const SPI_GETCLIENTAREAANIMATION: u32 = 0x1042;
+    pub const HCF_HIGHCONTRASTON: u32 = 0x0000_0001;
 
     pub const MOD_ALT: u32 = 0x0001;
     pub const MOD_CONTROL: u32 = 0x0002;
@@ -480,10 +483,19 @@ mod win32 {
     pub const HKEY_CURRENT_USER: HKEY = 0x8000_0001u32 as i32 as isize;
     pub const HKEY_LOCAL_MACHINE: HKEY = 0x8000_0002u32 as i32 as isize;
     pub const KEY_SET_VALUE: u32 = 0x0002;
+    pub const KEY_QUERY_VALUE: u32 = 0x0001;
+    pub const KEY_READ: u32 = 0x0002_0019;
     pub const KEY_WOW64_64KEY: u32 = 0x0100;
     pub const REG_SZ: u32 = 1;
     pub const REG_DWORD: u32 = 4;
     pub const REG_OPTION_NON_VOLATILE: u32 = 0;
+
+    #[repr(C)]
+    pub struct HIGHCONTRASTW {
+        pub cb_size: u32,
+        pub dw_flags: u32,
+        pub lpsz_default_scheme: *mut u16,
+    }
 
     #[link(name = "user32")]
     extern "system" {
@@ -774,6 +786,14 @@ mod win32 {
             dwtype: u32,
             lpdata: *const u8,
             cbdata: u32,
+        ) -> i32;
+        pub fn RegQueryValueExW(
+            hkey: HKEY,
+            lpvaluename: *const u16,
+            lpreserved: *mut u32,
+            lptype: *mut u32,
+            lpdata: *mut u8,
+            lpcbdata: *mut u32,
         ) -> i32;
         pub fn RegDeleteValueW(hkey: HKEY, lpvaluename: *const u16) -> i32;
         pub fn RegDeleteKeyW(hkey: HKEY, lpsubkey: *const u16) -> i32;
@@ -1189,6 +1209,233 @@ impl SearchEngine {
                 }
             }
         }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UiTheme {
+    Dark,
+    Light,
+    System,
+}
+impl UiTheme {
+    const ALL: [UiTheme; 3] = [UiTheme::Dark, UiTheme::Light, UiTheme::System];
+    fn id(self) -> &'static str {
+        match self {
+            UiTheme::Dark => "dark",
+            UiTheme::Light => "light",
+            UiTheme::System => "system",
+        }
+    }
+    fn from_id(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "light" => UiTheme::Light,
+            "system" | "auto" => UiTheme::System,
+            _ => UiTheme::Dark,
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            UiTheme::Dark => "Dark",
+            UiTheme::Light => "Light",
+            UiTheme::System => "System",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct UiPalette {
+    is_light: bool,
+    high_contrast: bool,
+    sidebar_bg: u32,
+    content_bg: u32,
+    card_bg: u32,
+    card_border: u32,
+    divider: u32,
+    input_bg: u32,
+    input_border: u32,
+    btn_sec_bg: u32,
+    btn_sec_hover: u32,
+    row_hover: u32,
+    text_primary: u32,
+    text_muted: u32,
+    toggle_off: u32,
+    accent: u32,
+    accent_hover: u32,
+    danger: u32,
+    danger_hover: u32,
+    menu_bg: u32,
+    slider_track: u32,
+}
+
+impl UiPalette {
+    fn for_mode(is_light: bool, high_contrast: bool, accent: u32) -> Self {
+        let accent_hover = if is_light {
+            lerp_rgb(accent, rgb(0, 0, 0), 0.14)
+        } else {
+            lerp_rgb(accent, rgb(255, 255, 255), 0.18)
+        };
+        if high_contrast {
+            if is_light {
+                Self {
+                    is_light: true,
+                    high_contrast: true,
+                    sidebar_bg: rgb(245, 245, 248),
+                    content_bg: rgb(255, 255, 255),
+                    card_bg: rgb(255, 255, 255),
+                    card_border: rgb(24, 24, 28),
+                    divider: rgb(52, 52, 58),
+                    input_bg: rgb(255, 255, 255),
+                    input_border: rgb(20, 20, 24),
+                    btn_sec_bg: rgb(236, 236, 242),
+                    btn_sec_hover: rgb(216, 216, 224),
+                    row_hover: rgb(232, 236, 248),
+                    text_primary: rgb(0, 0, 0),
+                    text_muted: rgb(36, 36, 44),
+                    toggle_off: rgb(92, 92, 102),
+                    accent,
+                    accent_hover,
+                    danger: rgb(186, 20, 20),
+                    danger_hover: rgb(156, 12, 12),
+                    menu_bg: rgb(255, 255, 255),
+                    slider_track: rgb(104, 104, 114),
+                }
+            } else {
+                Self {
+                    is_light: false,
+                    high_contrast: true,
+                    sidebar_bg: rgb(0, 0, 0),
+                    content_bg: rgb(8, 8, 10),
+                    card_bg: rgb(14, 14, 18),
+                    card_border: rgb(212, 212, 220),
+                    divider: rgb(120, 120, 130),
+                    input_bg: rgb(0, 0, 0),
+                    input_border: rgb(220, 220, 228),
+                    btn_sec_bg: rgb(28, 28, 34),
+                    btn_sec_hover: rgb(50, 50, 60),
+                    row_hover: rgb(30, 34, 46),
+                    text_primary: rgb(255, 255, 255),
+                    text_muted: rgb(220, 220, 228),
+                    toggle_off: rgb(118, 118, 126),
+                    accent,
+                    accent_hover,
+                    danger: rgb(255, 84, 84),
+                    danger_hover: rgb(255, 112, 112),
+                    menu_bg: rgb(6, 6, 8),
+                    slider_track: rgb(120, 120, 130),
+                }
+            }
+        } else if is_light {
+            Self {
+                is_light: true,
+                high_contrast: false,
+                sidebar_bg: rgb(238, 239, 243),
+                content_bg: rgb(246, 246, 249),
+                card_bg: rgb(255, 255, 255),
+                card_border: rgb(218, 220, 226),
+                divider: rgb(224, 226, 232),
+                input_bg: rgb(255, 255, 255),
+                input_border: rgb(206, 208, 216),
+                btn_sec_bg: rgb(232, 233, 238),
+                btn_sec_hover: rgb(218, 220, 228),
+                row_hover: rgb(238, 240, 246),
+                text_primary: rgb(22, 22, 26),
+                text_muted: rgb(96, 98, 108),
+                toggle_off: rgb(194, 196, 204),
+                accent,
+                accent_hover,
+                danger: rgb(220, 52, 52),
+                danger_hover: rgb(196, 38, 38),
+                menu_bg: rgb(250, 250, 252),
+                slider_track: rgb(204, 206, 214),
+            }
+        } else {
+            Self {
+                is_light: false,
+                high_contrast: false,
+                sidebar_bg: SIDEBAR_BG,
+                content_bg: CONTENT_BG,
+                card_bg: CARD_BG,
+                card_border: CARD_BORDER,
+                divider: DIVIDER_COL,
+                input_bg: INPUT_BG,
+                input_border: INPUT_BORDER,
+                btn_sec_bg: BTN_SEC_BG,
+                btn_sec_hover: BTN_SEC_HOVER,
+                row_hover: rgb(48, 48, 52),
+                text_primary: TEXT_PRIMARY,
+                text_muted: TEXT_MUTED,
+                toggle_off: TOGGLE_OFF,
+                accent,
+                accent_hover,
+                danger: DANGER_RED,
+                danger_hover: rgb(246, 86, 86),
+                menu_bg: MENU_BG,
+                slider_track: rgb(64, 64, 68),
+            }
+        }
+    }
+}
+
+fn detect_windows_light_theme() -> bool {
+    let sub = to_wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    let val = to_wide("AppsUseLightTheme");
+    let mut hkey: HKEY = 0;
+    unsafe {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, sub.as_ptr(), 0, KEY_READ | KEY_WOW64_64KEY, &mut hkey) != 0 {
+            return false;
+        }
+        let mut data: u32 = 0;
+        let mut cb: u32 = 4;
+        let mut ty: u32 = 0;
+        let rc = RegQueryValueExW(
+            hkey,
+            val.as_ptr(),
+            null_mut(),
+            &mut ty,
+            &mut data as *mut u32 as *mut u8,
+            &mut cb,
+        );
+        RegCloseKey(hkey);
+        rc == 0 && ty == REG_DWORD && data != 0
+    }
+}
+
+fn detect_windows_high_contrast() -> bool {
+    let mut hc = HIGHCONTRASTW {
+        cb_size: size_of::<HIGHCONTRASTW>() as u32,
+        dw_flags: 0,
+        lpsz_default_scheme: null_mut(),
+    };
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            hc.cb_size,
+            &mut hc as *mut HIGHCONTRASTW as *mut c_void,
+            0,
+        )
+    };
+    ok != 0 && (hc.dw_flags & HCF_HIGHCONTRASTON) != 0
+}
+
+fn detect_windows_reduced_motion() -> bool {
+    let mut anim_on: i32 = 1;
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            &mut anim_on as *mut i32 as *mut c_void,
+            0,
+        )
+    };
+    ok != 0 && anim_on == 0
+}
+
+fn resolve_ui_is_light(theme: UiTheme) -> bool {
+    match theme {
+        UiTheme::Dark => false,
+        UiTheme::Light => true,
+        UiTheme::System => detect_windows_light_theme(),
     }
 }
 
@@ -2307,6 +2554,15 @@ struct Settings {
 
     // Optional live quick calculator (default on)
     calc_enabled: bool,
+
+    // Starter menu, app-wide theme, HiDPI scale & accessibility
+    starter_completed: bool,
+    ui_theme: UiTheme,
+    ui_scale: f32,
+    high_contrast: bool,
+    reduced_motion: bool,
+    focus_ring_bold: bool,
+    large_targets: bool,
 }
 
 impl Default for Settings {
@@ -2382,6 +2638,13 @@ impl Default for Settings {
             hotkey_enabled: true,
             hotkey_str: "Ctrl+Alt+Space".to_string(),
             calc_enabled: true,
+            starter_completed: false,
+            ui_theme: UiTheme::Dark,
+            ui_scale: 1.0,
+            high_contrast: false,
+            reduced_motion: false,
+            focus_ring_bold: false,
+            large_targets: false,
         }
     }
 }
@@ -2419,14 +2682,25 @@ impl Settings {
         self.typing_glow_intensity = self.typing_glow_intensity.clamp(0.0, 1.0);
         self.blur_intensity = self.blur_intensity.clamp(0.0, 1.0);
         self.idle_opacity_mult = self.idle_opacity_mult.clamp(0.25, 1.0);
+        self.ui_scale = if self.ui_scale.is_finite() { self.ui_scale.clamp(0.85, 1.75) } else { 1.0 };
         if self.pos_dpi_scale <= 0.1 || !self.pos_dpi_scale.is_finite() {
             self.pos_dpi_scale = 1.0;
         }
     }
-    /// Derived effective blur state so degenerate 0% intensity behaves identically to blur OFF.
+    /// Derived effective blur state so degenerate 0% intensity or High Contrast behaves identically to blur OFF.
     #[inline]
     fn effective_blur(&self) -> bool {
-        self.blur_enabled && self.blur_intensity.is_finite() && self.blur_intensity > 0.01
+        !self.high_contrast && self.blur_enabled && self.blur_intensity.is_finite() && self.blur_intensity > 0.01
+    }
+    #[inline]
+    fn effective_animations(&self) -> bool {
+        self.animations_enabled && !self.reduced_motion
+    }
+    fn is_ui_light(&self) -> bool {
+        resolve_ui_is_light(self.ui_theme)
+    }
+    fn ui_palette(&self) -> UiPalette {
+        UiPalette::for_mode(self.is_ui_light(), self.high_contrast, self.accent_color)
     }
 }
 
@@ -2707,6 +2981,16 @@ fn apply_kv_validated(s: &mut Settings, k: &str, v: &str, line_no: usize, warnin
             }
         }
         "calc_enabled" => parse_b!(s.calc_enabled),
+        "starter_completed" => parse_b!(s.starter_completed),
+        "ui_theme" => {
+            let valid = ["dark", "light", "system", "auto"];
+            parse_enum!(valid, "dark", s.ui_theme, UiTheme::from_id);
+        }
+        "ui_scale" => parse_f!(s.ui_scale, 0.85, 1.75),
+        "high_contrast" => parse_b!(s.high_contrast),
+        "reduced_motion" => parse_b!(s.reduced_motion),
+        "focus_ring_bold" => parse_b!(s.focus_ring_bold),
+        "large_targets" => parse_b!(s.large_targets),
         other => {
             warn_cfg!("unknown key '{}' ignored", other);
         }
@@ -2744,6 +3028,16 @@ fn parse_settings_validated(text: &str) -> (Settings, Vec<String>) {
             "config clamp (corner_radius): {:.1} exceeds height/2 ({:.1}), clamped",
             s.corner_radius, max_r
         ));
+    }
+    // Upgrade safety: if an existing config file has >2 keys (not a bare installer stub) and omits
+    // starter_completed, mark it completed so existing users are never ambushed on update.
+    let has_starter_key = text.lines().any(|l| l.trim_start().starts_with("starter_completed="));
+    let key_count = text.lines().filter(|l| {
+        let t = l.trim();
+        !t.is_empty() && !t.starts_with('#') && t.contains('=')
+    }).count();
+    if !has_starter_key && key_count > 3 {
+        s.starter_completed = true;
     }
     s.clamp_all();
     (s, warnings)
@@ -2884,7 +3178,9 @@ sleep_when_idle={}\nsleep_after_secs={}\n\
 clear_after_search={}\nrefocus_after_search={}\nopen_direct_urls={}\n\
 auto_update={}\nauto_install_updates={}\n\
 search_results_enabled={}\nresults_apps={}\nresults_files={}\nresults_settings={}\nresults_web={}\n\
-hotkey_enabled={}\nhotkey={}\ncalc_enabled={}\n",
+hotkey_enabled={}\nhotkey={}\ncalc_enabled={}\n\
+starter_completed={}\nui_theme={}\nui_scale={:.2}\n\
+high_contrast={}\nreduced_motion={}\nfocus_ring_bold={}\nlarge_targets={}\n",
             s.engine.id(),
             s.custom_engine_url.replace(['\r', '\n'], ""),
             b(s.use_custom_label),
@@ -2955,6 +3251,13 @@ hotkey_enabled={}\nhotkey={}\ncalc_enabled={}\n",
             b(s.hotkey_enabled),
             s.hotkey_str.replace(['\r', '\n'], ""),
             b(s.calc_enabled),
+            b(s.starter_completed),
+            s.ui_theme.id(),
+            s.ui_scale,
+            b(s.high_contrast),
+            b(s.reduced_motion),
+            b(s.focus_ring_bold),
+            b(s.large_targets),
         ),
     );
     let _ = fs::write(config_path(), out);
@@ -4077,7 +4380,50 @@ mod installer {
         Ok(())
     }
 
-    fn perform_first_install(self_exe: &Path) -> ! {
+    fn apply_install_choices(desktop_shortcut: bool, launch_at_login: bool) {
+        let cfg_p = install_dir().join("searchify.cfg");
+        if cfg_p.exists() {
+            if let Ok(text) = fs::read_to_string(&cfg_p) {
+                let mut found_desk = false;
+                let mut found_login = false;
+                let mut out = String::with_capacity(text.len() + 64);
+                for line in text.lines() {
+                    let t = line.trim();
+                    if t.starts_with("desktop_shortcut=") {
+                        out.push_str(&format!("desktop_shortcut={}\n", if desktop_shortcut { '1' } else { '0' }));
+                        found_desk = true;
+                    } else if t.starts_with("launch_at_login=") {
+                        out.push_str(&format!("launch_at_login={}\n", if launch_at_login { '1' } else { '0' }));
+                        found_login = true;
+                    } else {
+                        out.push_str(line);
+                        out.push('\n');
+                    }
+                }
+                if !found_desk {
+                    out.push_str(&format!("desktop_shortcut={}\n", if desktop_shortcut { '1' } else { '0' }));
+                }
+                if !found_login {
+                    out.push_str(&format!("launch_at_login={}\n", if launch_at_login { '1' } else { '0' }));
+                }
+                let _ = fs::write(&cfg_p, out);
+            }
+        } else {
+            let mut s = Settings::default();
+            s.desktop_shortcut = desktop_shortcut;
+            s.launch_at_login = launch_at_login;
+            // Temporarily write to the target install dir without touching any portable cfg next to Downloads
+            let b = |x: bool| if x { '1' } else { '0' };
+            let out = format!(
+                "desktop_shortcut={}\nlaunch_at_login={}\n",
+                b(s.desktop_shortcut),
+                b(s.launch_at_login),
+            );
+            let _ = fs::write(&cfg_p, out);
+        }
+    }
+
+    fn perform_first_install(self_exe: &Path, start_menu: bool, desktop: bool, launch_on_login: bool) -> ! {
         let dir = install_dir();
         let target = installed_exe_path();
         if let Err(e) = fs::create_dir_all(&dir) {
@@ -4097,9 +4443,20 @@ mod installer {
             std::process::exit(1);
         }
         let _ = fs::write(version_file_path(), APP_VERSION);
-        if let Some(lnk) = start_menu_shortcut_path() {
-            let _ = create_shortcut(&lnk, &target, "Searchify Desktop Search Widget");
+        if start_menu {
+            if let Some(lnk) = start_menu_shortcut_path() {
+                let _ = create_shortcut(&lnk, &target, "Searchify Desktop Search Widget");
+            }
         }
+        if desktop {
+            if let Some(lnk) = desktop_shortcut_path() {
+                let _ = create_shortcut(&lnk, &target, "Searchify Desktop Search Widget");
+            }
+        }
+        if launch_on_login {
+            let _ = win_startup::apply(true, true, false);
+        }
+        apply_install_choices(desktop, launch_on_login);
         let _ = write_uninstall_registry(&target, APP_VERSION);
         if let Err(e) = spawn_exe(&target, &[]) {
             msg_box(APP_NAME, &e, MB_OK | MB_ICONERROR);
@@ -4184,6 +4541,7 @@ mod installer {
         if args.iter().any(|a| a == "--portable") {
             return StartupOutcome::ContinuePortable;
         }
+        let silent_apply = args.iter().any(|a| a == "--apply-update");
         let updated_to = args
             .iter()
             .find_map(|a| a.strip_prefix("--updated-to="))
@@ -4207,50 +4565,71 @@ mod installer {
                 SemVer::parse(&raw).map(|v| (raw, v))
             });
 
+        enable_dpi_awareness();
         let Some((inst_raw, inst_ver)) = installed_ver_opt else {
-            perform_first_install(&self_exe);
+            if silent_apply {
+                perform_first_install(&self_exe, true, false, false);
+            }
+            let res = installer_ui::show(installer_ui::SetupMode::Install {
+                new_ver: APP_VERSION.to_string(),
+                install_dir: install_dir().to_string_lossy().to_string(),
+            });
+            if !res.accepted {
+                std::process::exit(0);
+            }
+            perform_first_install(&self_exe, res.opt_start_menu, res.opt_desktop, res.opt_login);
         };
 
+        let shown = inst_raw.trim_start_matches(['v', 'V']).to_string();
         let self_ver = SemVer::parse(APP_VERSION).unwrap_or(SemVer { major: 0, minor: 0, patch: 0 });
         match self_ver.cmp(&inst_ver) {
             std::cmp::Ordering::Greater => {
+                if !silent_apply {
+                    let res = installer_ui::show(installer_ui::SetupMode::Update {
+                        old_ver: shown,
+                        new_ver: APP_VERSION.to_string(),
+                        install_dir: install_dir().to_string_lossy().to_string(),
+                    });
+                    if !res.accepted {
+                        std::process::exit(0);
+                    }
+                }
                 perform_update(&self_exe);
             }
             std::cmp::Ordering::Equal => {
-                let shown = inst_raw.trim_start_matches(['v', 'V']);
-                msg_box(
-                    APP_NAME,
-                    &format!("Searchify v{} is already installed and up to date.", shown),
-                    MB_OK | MB_ICONINFORMATION,
-                );
+                let _ = installer_ui::show(installer_ui::SetupMode::AlreadyCurrent {
+                    version: shown,
+                    exe_path: target.to_string_lossy().to_string(),
+                });
                 std::process::exit(0);
             }
             std::cmp::Ordering::Less => {
-                let shown = inst_raw.trim_start_matches(['v', 'V']);
-                msg_box(
-                    APP_NAME,
-                    &format!("A newer version (v{}) is already installed. Run that one instead.", shown),
-                    MB_OK | MB_ICONINFORMATION,
-                );
+                let _ = installer_ui::show(installer_ui::SetupMode::Older {
+                    installed_ver: shown,
+                    this_ver: APP_VERSION.to_string(),
+                    exe_path: target.to_string_lossy().to_string(),
+                });
                 std::process::exit(0);
             }
         }
     }
 
     pub fn run_uninstall() -> ! {
-        let confirm = msg_box(
-            "Uninstall Searchify",
-            "Are you sure you want to uninstall Searchify?",
-            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
-        );
-        if confirm != IDYES {
+        enable_dpi_awareness();
+        let installed_ver = fs::read_to_string(version_file_path())
+            .ok()
+            .map(|s| s.trim().trim_start_matches(['v', 'V']).to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| APP_VERSION.to_string());
+
+        let res = installer_ui::show(installer_ui::SetupMode::Uninstall {
+            version: installed_ver,
+            install_dir: install_dir().to_string_lossy().to_string(),
+        });
+        if !res.accepted {
             std::process::exit(0);
         }
-        let del_settings = msg_box(
-            "Uninstall Searchify",
-            "Also delete your saved settings and logs (searchify.cfg, searchify.log)?\n\nChoose No to keep your settings.",
-            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
-        ) == IDYES;
+        let del_settings = res.opt_delete_data;
 
         signal_quit_and_wait(3000);
 
@@ -4299,6 +4678,1928 @@ mod installer {
             let _ = fs::remove_dir(&dir);
         }
         std::process::exit(0);
+    }
+}
+
+// ---------- Polished Dark Owner-Drawn Installation Menu (Matches Settings Theme) ----------
+
+mod installer_ui {
+    use super::*;
+
+    const SETUP_CLASS: &str = "SearchifySetupClass";
+    const STATUS_GREEN: u32 = rgb(52, 199, 89);
+    const STATUS_AMBER: u32 = rgb(255, 168, 60);
+    const DANGER_RED_HOVER: u32 = rgb(246, 86, 86);
+
+    pub enum SetupMode {
+        Install { new_ver: String, install_dir: String },
+        Update { old_ver: String, new_ver: String, install_dir: String },
+        AlreadyCurrent { version: String, exe_path: String },
+        Older { installed_ver: String, this_ver: String, exe_path: String },
+        Uninstall { version: String, install_dir: String },
+    }
+
+    pub struct SetupResult {
+        pub accepted: bool,
+        pub opt_start_menu: bool,
+        pub opt_desktop: bool,
+        pub opt_login: bool,
+        pub opt_delete_data: bool,
+    }
+
+    impl Default for SetupResult {
+        fn default() -> Self {
+            Self {
+                accepted: false,
+                opt_start_menu: true,
+                opt_desktop: false,
+                opt_login: false,
+                opt_delete_data: false,
+            }
+        }
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum HitAction {
+        Close,
+        Cancel,
+        Primary,
+        ToggleStartMenu,
+        ToggleDesktop,
+        ToggleLogin,
+        ToggleDeleteData,
+    }
+
+    struct SetupHit {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        action: HitAction,
+    }
+
+    impl SetupHit {
+        fn contains(&self, px: f32, py: f32) -> bool {
+            px >= self.x && px <= self.x + self.w && py >= self.y && py <= self.y + self.h
+        }
+    }
+
+    struct SetupFonts {
+        title: HFONT,
+        heading: HFONT,
+        body: HFONT,
+        body_bold: HFONT,
+        small: HFONT,
+        mono_sm: HFONT,
+    }
+
+    impl SetupFonts {
+        fn create(dpi: f32) -> Self {
+            let px = |v: f32| (v * dpi).round() as i32;
+            Self {
+                title: win32_ext::make_font("Segoe UI", px(17.0), 600, true),
+                heading: win32_ext::make_font("Segoe UI", px(14.5), 600, true),
+                body: win32_ext::make_font("Segoe UI", px(13.0), 400, true),
+                body_bold: win32_ext::make_font("Segoe UI", px(13.0), 600, true),
+                small: win32_ext::make_font("Segoe UI", px(11.5), 400, true),
+                mono_sm: win32_ext::make_font("Consolas", px(11.0), 400, true),
+            }
+        }
+        fn destroy(&mut self) {
+            win32_ext::delete_font(&mut self.title);
+            win32_ext::delete_font(&mut self.heading);
+            win32_ext::delete_font(&mut self.body);
+            win32_ext::delete_font(&mut self.body_bold);
+            win32_ext::delete_font(&mut self.small);
+            win32_ext::delete_font(&mut self.mono_sm);
+        }
+    }
+
+    struct SetupState {
+        mode: SetupMode,
+        result: SetupResult,
+        hwnd: HWND,
+        canvas: Canvas,
+        fonts: SetupFonts,
+        dpi: f32,
+        hits: Vec<SetupHit>,
+        hover: Option<HitAction>,
+        tracking_leave: bool,
+        done: bool,
+    }
+
+    thread_local! {
+        static SETUP_STATE: RefCell<Option<SetupState>> = const { RefCell::new(None) };
+    }
+
+    fn with_setup<R>(f: impl FnOnce(&mut SetupState) -> R) -> Option<R> {
+        SETUP_STATE.with(|c| c.try_borrow_mut().ok()?.as_mut().map(f))
+    }
+
+    fn logical_size(mode: &SetupMode) -> (f32, f32) {
+        match mode {
+            SetupMode::Install { .. } => (468.0, 428.0),
+            SetupMode::Update { .. } => (468.0, 354.0),
+            SetupMode::AlreadyCurrent { .. } => (448.0, 294.0),
+            SetupMode::Older { .. } => (448.0, 302.0),
+            SetupMode::Uninstall { .. } => (468.0, 330.0),
+        }
+    }
+
+    fn draw_pill_badge(canvas: &mut Canvas, font: HFONT, x: f32, y: f32, h: f32, text: &str, bg: u32, fg: u32, border: u32, dpi: f32) -> f32 {
+        let (tw, _) = canvas.measure_text(font, text);
+        let w = tw as f32 + 18.0 * dpi;
+        canvas.fill_round_rect(x, y, w, h, h * 0.5, bg, 1.0);
+        canvas.stroke_round_rect(x, y, w, h, h * 0.5, 1.0, border, 1.0);
+        canvas.draw_text_opaque(x.round() as i32, y.round() as i32, w.round() as i32, h.round() as i32, text, font, fg, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        w
+    }
+
+    fn render_setup(st: &mut SetupState, hdc_dst: HDC) {
+        let mut rc = RECT::default();
+        unsafe { GetClientRect(st.hwnd, &mut rc) };
+        let cw = (rc.right - rc.left).max(1);
+        let ch = (rc.bottom - rc.top).max(1);
+        if !st.canvas.ensure(cw, ch) {
+            return;
+        }
+        let dpi = st.dpi;
+        let s = |v: f32| v * dpi;
+        let w = cw as f32;
+        let h = ch as f32;
+        let pad_x = s(22.0);
+        let content_w = w - pad_x * 2.0;
+
+        st.hits.clear();
+
+        // Dark background matching Searchify Settings
+        st.canvas.fill_opaque(CONTENT_BG);
+
+        // Subtle outer border sheen (complementing DWM rounded border)
+        st.canvas.stroke_round_rect(0.5, 0.5, w - 1.0, h - 1.0, s(8.0), 1.0, rgb(58, 58, 62), 0.7);
+
+        // Header strip
+        let hdr_h = s(56.0);
+        st.canvas.fill_rect(0.0, 0.0, w, hdr_h, SIDEBAR_BG, 1.0);
+        st.canvas.fill_rect(0.0, hdr_h - 1.0, w, 1.0, DIVIDER_COL, 1.0);
+
+        // Searchify signature badge in header
+        let ic_cx = pad_x + s(15.0);
+        let ic_cy = hdr_h * 0.5;
+        let badge_ring = match st.mode {
+            SetupMode::Uninstall { .. } => rgb(130, 56, 56),
+            SetupMode::AlreadyCurrent { .. } => rgb(52, 130, 78),
+            SetupMode::Older { .. } => rgb(156, 114, 52),
+            _ => rgb(76, 76, 84),
+        };
+        st.canvas.fill_circle(ic_cx, ic_cy, s(15.0), rgb(28, 28, 32), 1.0);
+        st.canvas.stroke_circle(ic_cx, ic_cy, s(15.0), 1.25, badge_ring, 1.0);
+        st.canvas.icon_search(ic_cx, ic_cy, s(15.5), rgb(236, 236, 240), 1.0);
+
+        let hdr_title = match st.mode {
+            SetupMode::Install { .. } => "Searchify Setup",
+            SetupMode::Update { .. } => "Update Searchify",
+            SetupMode::AlreadyCurrent { .. } => "Searchify",
+            SetupMode::Older { .. } => "Searchify",
+            SetupMode::Uninstall { .. } => "Uninstall Searchify",
+        };
+        let (title_w, _) = st.canvas.measure_text(st.fonts.heading, hdr_title);
+        let tx = pad_x + s(40.0);
+        st.canvas.draw_text_opaque(
+            tx as i32,
+            0,
+            title_w + s(8.0) as i32,
+            hdr_h as i32,
+            hdr_title,
+            st.fonts.heading,
+            TEXT_PRIMARY,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        );
+
+        // Header version pill
+        let ver_badge = match &st.mode {
+            SetupMode::Install { new_ver, .. } => format!("v{}", new_ver),
+            SetupMode::Update { new_ver, .. } => format!("v{}", new_ver),
+            SetupMode::AlreadyCurrent { version, .. } => format!("v{}", version),
+            SetupMode::Older { installed_ver, .. } => format!("v{}", installed_ver),
+            SetupMode::Uninstall { version, .. } => format!("v{}", version),
+        };
+        let (b_bg, b_fg, b_br) = match st.mode {
+            SetupMode::Uninstall { .. } => (rgb(62, 34, 34), rgb(255, 168, 168), rgb(110, 48, 48)),
+            SetupMode::AlreadyCurrent { .. } => (rgb(28, 54, 36), rgb(118, 228, 146), rgb(44, 102, 60)),
+            SetupMode::Older { .. } => (rgb(60, 46, 26), rgb(255, 200, 118), rgb(118, 86, 40)),
+            _ => (rgb(26, 46, 72), rgb(138, 198, 255), rgb(46, 92, 148)),
+        };
+        let bh_pill = s(22.0);
+        draw_pill_badge(
+            &mut st.canvas,
+            st.fonts.small,
+            tx + title_w as f32 + s(12.0),
+            (hdr_h - bh_pill) * 0.5,
+            bh_pill,
+            &ver_badge,
+            b_bg,
+            b_fg,
+            b_br,
+            dpi,
+        );
+
+        // Header close button (matches Settings window)
+        let cls_w = s(46.0);
+        let cls_x = w - cls_w;
+        if st.hover == Some(HitAction::Close) {
+            st.canvas.fill_rect(cls_x, 1.0, cls_w - 1.0, hdr_h - 2.0, DANGER_RED, 1.0);
+        }
+        st.canvas.icon_clear(cls_x + cls_w * 0.5, ic_cy, s(16.0), rgb(255, 255, 255), if st.hover == Some(HitAction::Close) { 1.0 } else { 0.85 });
+        st.hits.push(SetupHit { x: cls_x, y: 0.0, w: cls_w, h: hdr_h, action: HitAction::Close });
+
+        // Footer bar
+        let footer_h = s(64.0);
+        let footer_y = h - footer_h;
+        st.canvas.fill_rect(0.0, footer_y, w, footer_h, SIDEBAR_BG, 1.0);
+        st.canvas.fill_rect(0.0, footer_y, w, 1.0, DIVIDER_COL, 1.0);
+
+        // Helper closure for card
+        let draw_card = |canvas: &mut Canvas, y: f32, ch_card: f32| {
+            canvas.fill_round_rect(pad_x, y, content_w, ch_card, s(10.0), CARD_BG, 1.0);
+            canvas.stroke_round_rect(pad_x, y, content_w, ch_card, s(10.0), 1.0, CARD_BORDER, 1.0);
+        };
+
+        let mut y = hdr_h + s(20.0);
+
+        match &st.mode {
+            SetupMode::Install { new_ver, install_dir } => {
+                st.canvas.draw_text_opaque(
+                    pad_x as i32, y as i32, content_w as i32, s(24.0) as i32,
+                    "Ready to install Searchify",
+                    st.fonts.title, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                );
+                y += s(26.0);
+                st.canvas.draw_text_opaque(
+                    pad_x as i32, y as i32, content_w as i32, s(20.0) as i32,
+                    &format!("Installs v{} for your Windows user — no administrator rights needed.", new_ver),
+                    st.fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                );
+                y += s(30.0);
+
+                // Options card with native Settings-style toggles
+                let row_h = s(48.0);
+                draw_card(&mut st.canvas, y, row_h * 3.0);
+
+                let rows: [(&str, &str, bool, HitAction); 3] = [
+                    ("Start Menu shortcut", "Adds Searchify to your Start Menu programs", st.result.opt_start_menu, HitAction::ToggleStartMenu),
+                    ("Desktop shortcut", "Place a Searchify shortcut on your Desktop", st.result.opt_desktop, HitAction::ToggleDesktop),
+                    ("Launch with Windows", "Start automatically when you sign in", st.result.opt_login, HitAction::ToggleLogin),
+                ];
+                let tw = s(38.0);
+                let th = s(22.0);
+                for (i, (label, sub, on, act)) in rows.iter().enumerate() {
+                    let ry = y + row_h * i as f32;
+                    if i > 0 {
+                        st.canvas.fill_rect(pad_x + s(14.0), ry, content_w - s(28.0), 1.0, DIVIDER_COL, 1.0);
+                    }
+                    if st.hover == Some(*act) {
+                        st.canvas.fill_round_rect(pad_x + s(2.0), ry + s(2.0), content_w - s(4.0), row_h - s(4.0), s(8.0), rgb(48, 48, 52), 1.0);
+                    }
+                    st.canvas.draw_text_opaque(
+                        (pad_x + s(14.0)) as i32, (ry + s(7.0)) as i32, (content_w - s(76.0)) as i32, s(18.0) as i32,
+                        label, st.fonts.body_bold, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                    );
+                    st.canvas.draw_text_opaque(
+                        (pad_x + s(14.0)) as i32, (ry + s(25.0)) as i32, (content_w - s(76.0)) as i32, s(16.0) as i32,
+                        sub, st.fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                    );
+                    st.canvas.draw_toggle(pad_x + content_w - s(14.0) - tw, ry + (row_h - th) * 0.5, tw, th, *on, ACCENT_BLUE);
+                    st.hits.push(SetupHit { x: pad_x, y: ry, w: content_w, h: row_h, action: *act });
+                }
+                y += row_h * 3.0 + s(14.0);
+
+                // Location card
+                let loc_h = s(54.0);
+                draw_card(&mut st.canvas, y, loc_h);
+                st.canvas.icon_folder(pad_x + s(24.0), y + loc_h * 0.5, s(17.0), ACCENT_BLUE, 0.95);
+                st.canvas.draw_text_opaque(
+                    (pad_x + s(44.0)) as i32, (y + s(8.0)) as i32, (content_w - s(56.0)) as i32, s(16.0) as i32,
+                    "Install location", st.fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                );
+                st.canvas.draw_text_opaque(
+                    (pad_x + s(44.0)) as i32, (y + s(26.0)) as i32, (content_w - s(56.0)) as i32, s(18.0) as i32,
+                    install_dir, st.fonts.mono_sm, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                );
+            }
+            SetupMode::Update { old_ver, new_ver, install_dir } => {
+                st.canvas.draw_text_opaque(
+                    pad_x as i32, y as i32, content_w as i32, s(24.0) as i32,
+                    "A newer version is ready",
+                    st.fonts.title, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                );
+                y += s(26.0);
+                st.canvas.draw_text_opaque(
+                    pad_x as i32, y as i32, content_w as i32, s(20.0) as i32,
+                    "Your settings and preferences will stay completely untouched.",
+                    st.fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                );
+                y += s(30.0);
+
+                // Version transition card
+                let ver_card_h = s(64.0);
+                draw_card(&mut st.canvas, y, ver_card_h);
+                let pill_h = s(28.0);
+                let py = y + (ver_card_h - pill_h) * 0.5;
+                let w_old = draw_pill_badge(&mut st.canvas, st.fonts.body_bold, pad_x + s(16.0), py, pill_h, &format!("v{}", old_ver), rgb(52, 52, 56), TEXT_MUTED, CARD_BORDER, dpi);
+                let ax = pad_x + s(16.0) + w_old + s(12.0);
+                st.canvas.draw_text_opaque(ax as i32, py as i32, s(22.0) as i32, pill_h as i32, "→", st.fonts.heading, TEXT_MUTED, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                draw_pill_badge(&mut st.canvas, st.fonts.body_bold, ax + s(32.0), py, pill_h, &format!("v{}", new_ver), rgb(26, 48, 76), rgb(146, 202, 255), rgb(48, 98, 160), dpi);
+                st.canvas.draw_text_opaque(
+                    (pad_x + content_w - s(134.0)) as i32, y as i32, s(120.0) as i32, ver_card_h as i32,
+                    "Upgrade", st.fonts.small, STATUS_GREEN, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                );
+                y += ver_card_h + s(14.0);
+
+                let info_h = s(60.0);
+                draw_card(&mut st.canvas, y, info_h);
+                st.canvas.icon_folder(pad_x + s(24.0), y + s(20.0), s(16.0), ACCENT_BLUE, 0.95);
+                st.canvas.draw_text_opaque(
+                    (pad_x + s(44.0)) as i32, (y + s(10.0)) as i32, (content_w - s(58.0)) as i32, s(18.0) as i32,
+                    install_dir, st.fonts.mono_sm, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                );
+                st.canvas.draw_text_opaque(
+                    (pad_x + s(44.0)) as i32, (y + s(30.0)) as i32, (content_w - s(58.0)) as i32, s(18.0) as i32,
+                    "Closes running copy, swaps binary safely, and relaunches.",
+                    st.fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                );
+            }
+            SetupMode::AlreadyCurrent { version, exe_path } => {
+                let card_h = s(76.0);
+                draw_card(&mut st.canvas, y, card_h);
+                st.canvas.fill_circle(pad_x + s(30.0), y + card_h * 0.5, s(16.0), rgb(26, 56, 36), 1.0);
+                st.canvas.stroke_circle(pad_x + s(30.0), y + card_h * 0.5, s(16.0), 1.4, STATUS_GREEN, 1.0);
+                st.canvas.icon_check(pad_x + s(30.0), y + card_h * 0.5, s(16.0), STATUS_GREEN, 1.0);
+                st.canvas.draw_text_opaque(
+                    (pad_x + s(58.0)) as i32, (y + s(14.0)) as i32, (content_w - s(74.0)) as i32, s(22.0) as i32,
+                    "Already up to date", st.fonts.title, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                );
+                st.canvas.draw_text_opaque(
+                    (pad_x + s(58.0)) as i32, (y + s(39.0)) as i32, (content_w - s(74.0)) as i32, s(20.0) as i32,
+                    &format!("Searchify v{} is already installed on this PC.", version),
+                    st.fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                );
+                y += card_h + s(14.0);
+
+                let loc_h = s(44.0);
+                draw_card(&mut st.canvas, y, loc_h);
+                st.canvas.icon_folder(pad_x + s(22.0), y + loc_h * 0.5, s(15.0), TEXT_MUTED, 0.9);
+                st.canvas.draw_text_opaque(
+                    (pad_x + s(42.0)) as i32, y as i32, (content_w - s(54.0)) as i32, loc_h as i32,
+                    exe_path, st.fonts.mono_sm, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                );
+            }
+            SetupMode::Older { installed_ver, this_ver, exe_path } => {
+                let card_h = s(84.0);
+                draw_card(&mut st.canvas, y, card_h);
+                st.canvas.fill_circle(pad_x + s(30.0), y + card_h * 0.5, s(16.0), rgb(60, 44, 24), 1.0);
+                st.canvas.stroke_circle(pad_x + s(30.0), y + card_h * 0.5, s(16.0), 1.4, STATUS_AMBER, 1.0);
+                st.canvas.draw_text_opaque(
+                    (pad_x + s(14.0)) as i32, (y + card_h * 0.5 - s(14.0)) as i32, s(32.0) as i32, s(28.0) as i32,
+                    "!", st.fonts.title, STATUS_AMBER, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                );
+                st.canvas.draw_text_opaque(
+                    (pad_x + s(58.0)) as i32, (y + s(12.0)) as i32, (content_w - s(74.0)) as i32, s(22.0) as i32,
+                    &format!("Newer version installed (v{})", installed_ver),
+                    st.fonts.heading, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                );
+                st.canvas.draw_text_opaque(
+                    (pad_x + s(58.0)) as i32, (y + s(38.0)) as i32, (content_w - s(74.0)) as i32, s(34.0) as i32,
+                    &format!("This copy is older (v{}). Run the installed copy instead — downgrading is blocked.", this_ver),
+                    st.fonts.small, TEXT_MUTED, DT_LEFT | DT_WORDBREAK,
+                );
+                y += card_h + s(14.0);
+
+                let loc_h = s(44.0);
+                draw_card(&mut st.canvas, y, loc_h);
+                st.canvas.icon_folder(pad_x + s(22.0), y + loc_h * 0.5, s(15.0), TEXT_MUTED, 0.9);
+                st.canvas.draw_text_opaque(
+                    (pad_x + s(42.0)) as i32, y as i32, (content_w - s(54.0)) as i32, loc_h as i32,
+                    exe_path, st.fonts.mono_sm, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                );
+            }
+            SetupMode::Uninstall { version, install_dir } => {
+                st.canvas.draw_text_opaque(
+                    pad_x as i32, y as i32, content_w as i32, s(24.0) as i32,
+                    &format!("Remove Searchify v{}?", version),
+                    st.fonts.title, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                );
+                y += s(26.0);
+                st.canvas.draw_text_opaque(
+                    pad_x as i32, y as i32, content_w as i32, s(20.0) as i32,
+                    "Removes shortcuts, startup entry, and Apps & Features registration.",
+                    st.fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                );
+                y += s(30.0);
+
+                let row_h = s(56.0);
+                draw_card(&mut st.canvas, y, row_h);
+                if st.hover == Some(HitAction::ToggleDeleteData) {
+                    st.canvas.fill_round_rect(pad_x + s(2.0), y + s(2.0), content_w - s(4.0), row_h - s(4.0), s(8.0), rgb(48, 48, 52), 1.0);
+                }
+                let tw = s(38.0);
+                let th = s(22.0);
+                st.canvas.draw_text_opaque(
+                    (pad_x + s(14.0)) as i32, (y + s(9.0)) as i32, (content_w - s(76.0)) as i32, s(18.0) as i32,
+                    "Also delete saved settings & logs", st.fonts.body_bold, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                );
+                st.canvas.draw_text_opaque(
+                    (pad_x + s(14.0)) as i32, (y + s(29.0)) as i32, (content_w - s(76.0)) as i32, s(18.0) as i32,
+                    "Leave off to keep searchify.cfg and searchify.log safe",
+                    st.fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                );
+                st.canvas.draw_toggle(pad_x + content_w - s(14.0) - tw, y + (row_h - th) * 0.5, tw, th, st.result.opt_delete_data, DANGER_RED);
+                st.hits.push(SetupHit { x: pad_x, y, w: content_w, h: row_h, action: HitAction::ToggleDeleteData });
+                y += row_h + s(14.0);
+
+                let loc_h = s(44.0);
+                draw_card(&mut st.canvas, y, loc_h);
+                st.canvas.icon_folder(pad_x + s(22.0), y + loc_h * 0.5, s(15.0), TEXT_MUTED, 0.9);
+                st.canvas.draw_text_opaque(
+                    (pad_x + s(42.0)) as i32, y as i32, (content_w - s(54.0)) as i32, loc_h as i32,
+                    install_dir, st.fonts.mono_sm, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                );
+            }
+        }
+
+        // Footer buttons
+        let btn_h = s(34.0);
+        let btn_y = footer_y + (footer_h - btn_h) * 0.5;
+        let (has_cancel, primary_label, primary_w, is_danger) = match st.mode {
+            SetupMode::Install { .. } => (true, "Install Searchify", s(144.0), false),
+            SetupMode::Update { .. } => (true, "Update Now", s(120.0), false),
+            SetupMode::AlreadyCurrent { .. } => (false, "Close", s(96.0), false),
+            SetupMode::Older { .. } => (false, "OK", s(88.0), false),
+            SetupMode::Uninstall { .. } => (true, "Uninstall", s(112.0), true),
+        };
+
+        // Subtle left footnote inside footer
+        let foot_note = match st.mode {
+            SetupMode::Install { .. } => "Per-user · zero UAC",
+            SetupMode::Update { .. } => "Settings preserved",
+            SetupMode::Uninstall { .. } => if st.result.opt_delete_data { "Deletes settings" } else { "Keeps settings" },
+            _ => "Zero background services",
+        };
+        st.canvas.draw_text_opaque(
+            pad_x as i32, btn_y as i32, s(160.0) as i32, btn_h as i32,
+            foot_note, st.fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        );
+
+        let px = w - pad_x - primary_w;
+        let p_col = if is_danger {
+            if st.hover == Some(HitAction::Primary) { DANGER_RED_HOVER } else { DANGER_RED }
+        } else if st.hover == Some(HitAction::Primary) {
+            ACCENT_BLUE_HOVER
+        } else {
+            ACCENT_BLUE
+        };
+        st.canvas.fill_round_rect(px, btn_y, primary_w, btn_h, s(8.0), p_col, 1.0);
+        st.canvas.draw_text_opaque(
+            px as i32, btn_y as i32, primary_w as i32, btn_h as i32,
+            primary_label, st.fonts.body_bold, rgb(255, 255, 255), DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+        );
+        st.hits.push(SetupHit { x: px, y: btn_y, w: primary_w, h: btn_h, action: HitAction::Primary });
+
+        if has_cancel {
+            let cw_btn = s(86.0);
+            let cx = px - s(10.0) - cw_btn;
+            let c_bg = if st.hover == Some(HitAction::Cancel) { BTN_SEC_HOVER } else { BTN_SEC_BG };
+            st.canvas.fill_round_rect(cx, btn_y, cw_btn, btn_h, s(8.0), c_bg, 1.0);
+            st.canvas.stroke_round_rect(cx, btn_y, cw_btn, btn_h, s(8.0), 1.0, CARD_BORDER, 1.0);
+            st.canvas.draw_text_opaque(
+                cx as i32, btn_y as i32, cw_btn as i32, btn_h as i32,
+                "Cancel", st.fonts.body, TEXT_PRIMARY, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            );
+            st.hits.push(SetupHit { x: cx, y: btn_y, w: cw_btn, h: btn_h, action: HitAction::Cancel });
+        }
+
+        unsafe {
+            BitBlt(hdc_dst, 0, 0, cw, ch, st.canvas.hdc, 0, 0, SRCCOPY);
+        }
+    }
+
+    fn repaint(hwnd: HWND) {
+        unsafe {
+            InvalidateRect(hwnd, null(), 0);
+        }
+    }
+
+    fn handle_action(st: &mut SetupState, act: HitAction) {
+        match act {
+            HitAction::Close | HitAction::Cancel => {
+                st.result.accepted = false;
+                st.done = true;
+                unsafe { PostQuitMessage(0); }
+            }
+            HitAction::Primary => {
+                st.result.accepted = matches!(
+                    st.mode,
+                    SetupMode::Install { .. } | SetupMode::Update { .. } | SetupMode::Uninstall { .. }
+                );
+                st.done = true;
+                unsafe { PostQuitMessage(0); }
+            }
+            HitAction::ToggleStartMenu => {
+                st.result.opt_start_menu = !st.result.opt_start_menu;
+                repaint(st.hwnd);
+            }
+            HitAction::ToggleDesktop => {
+                st.result.opt_desktop = !st.result.opt_desktop;
+                repaint(st.hwnd);
+            }
+            HitAction::ToggleLogin => {
+                st.result.opt_login = !st.result.opt_login;
+                repaint(st.hwnd);
+            }
+            HitAction::ToggleDeleteData => {
+                st.result.opt_delete_data = !st.result.opt_delete_data;
+                repaint(st.hwnd);
+            }
+        }
+    }
+
+    unsafe extern "system" fn setup_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        match msg {
+            WM_ERASEBKGND => 1,
+            WM_NCHITTEST => {
+                let mut pt = POINT {
+                    x: (lparam & 0xFFFF) as i16 as i32,
+                    y: ((lparam >> 16) & 0xFFFF) as i16 as i32,
+                };
+                ScreenToClient(hwnd, &mut pt);
+                let mut drag = false;
+                with_setup(|st| {
+                    let hdr_h = (56.0 * st.dpi).round() as i32;
+                    if pt.y >= 0 && pt.y < hdr_h {
+                        let on_btn = st.hits.iter().any(|h| h.contains(pt.x as f32, pt.y as f32));
+                        if !on_btn {
+                            drag = true;
+                        }
+                    }
+                });
+                if drag { 2 /* HTCAPTION */ } else { HTCLIENT }
+            }
+            WM_SETCURSOR => {
+                let is_hand = with_setup(|st| st.hover.is_some()).unwrap_or(false);
+                if (lparam & 0xFFFF) as isize == HTCLIENT && is_hand {
+                    SetCursor(LoadCursorW(0, IDC_HAND as *const u16));
+                    return 1;
+                }
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+            WM_MOUSEMOVE => {
+                let (mx, my) = get_mouse_lparam(lparam);
+                with_setup(|st| {
+                    if !st.tracking_leave {
+                        let mut tme = TRACKMOUSEEVENT {
+                            cb_size: size_of::<TRACKMOUSEEVENT>() as u32,
+                            dw_flags: TME_LEAVE,
+                            hwnd_track: hwnd,
+                            dw_hover_time: 0,
+                        };
+                        let _ = TrackMouseEvent(&mut tme);
+                        st.tracking_leave = true;
+                    }
+                    let new_hov = st.hits.iter().find(|h| h.contains(mx as f32, my as f32)).map(|h| h.action);
+                    if new_hov != st.hover {
+                        st.hover = new_hov;
+                        repaint(hwnd);
+                    }
+                });
+                0
+            }
+            WM_MOUSELEAVE => {
+                with_setup(|st| {
+                    st.tracking_leave = false;
+                    if st.hover.take().is_some() {
+                        repaint(hwnd);
+                    }
+                });
+                0
+            }
+            WM_LBUTTONUP => {
+                let (mx, my) = get_mouse_lparam(lparam);
+                with_setup(|st| {
+                    if let Some(act) = st.hits.iter().find(|h| h.contains(mx as f32, my as f32)).map(|h| h.action) {
+                        handle_action(st, act);
+                    }
+                });
+                0
+            }
+            WM_KEYDOWN => {
+                match wparam {
+                    VK_ESCAPE => {
+                        with_setup(|st| handle_action(st, HitAction::Cancel));
+                    }
+                    VK_RETURN => {
+                        with_setup(|st| handle_action(st, HitAction::Primary));
+                    }
+                    _ => {}
+                }
+                0
+            }
+            WM_PAINT => {
+                let mut ps: PAINTSTRUCT = zeroed();
+                let hdc = BeginPaint(hwnd, &mut ps);
+                with_setup(|st| render_setup(st, hdc));
+                EndPaint(hwnd, &ps);
+                0
+            }
+            WM_CLOSE => {
+                with_setup(|st| handle_action(st, HitAction::Close));
+                0
+            }
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+
+    pub fn show(mode: SetupMode) -> SetupResult {
+        enable_dark_mode_menus();
+        let hinst = unsafe { GetModuleHandleW(null()) };
+        let icon_lg = create_app_hicon(32);
+        let icon_sm = create_app_hicon(16);
+        register_class(hinst, SETUP_CLASS, Some(setup_wndproc), icon_lg, icon_sm);
+
+        let (lw, lh) = logical_size(&mode);
+        let init_dpi = dpi_scale(0);
+        let pw = (lw * init_dpi).round() as i32;
+        let ph = (lh * init_dpi).round() as i32;
+        let wa = desktop_layer::primary_work_area();
+        let x = wa.left + ((wa.right - wa.left) - pw) / 2;
+        let y = wa.top + ((wa.bottom - wa.top) - ph) / 2;
+
+        let cls = to_wide(SETUP_CLASS);
+        let title = to_wide(match mode {
+            SetupMode::Install { .. } => "Searchify Setup",
+            SetupMode::Update { .. } => "Update Searchify",
+            SetupMode::Uninstall { .. } => "Uninstall Searchify",
+            _ => "Searchify",
+        });
+
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_APPWINDOW,
+                cls.as_ptr(),
+                title.as_ptr(),
+                WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX,
+                x,
+                y,
+                pw,
+                ph,
+                0,
+                0,
+                hinst,
+                null_mut(),
+            )
+        };
+        if hwnd == 0 {
+            unsafe {
+                if icon_sm != 0 {
+                    DestroyIcon(icon_sm);
+                }
+                if icon_lg != 0 {
+                    DestroyIcon(icon_lg);
+                }
+            }
+            return SetupResult::default();
+        }
+        configure_dwm_settings_dark(hwnd);
+        let real_dpi = dpi_scale(hwnd);
+        if (real_dpi - init_dpi).abs() > 0.02 {
+            let rw = (lw * real_dpi).round() as i32;
+            let rh = (lh * real_dpi).round() as i32;
+            let rx = wa.left + ((wa.right - wa.left) - rw) / 2;
+            let ry = wa.top + ((wa.bottom - wa.top) - rh) / 2;
+            unsafe {
+                let _ = SetWindowPos(hwnd, 0, rx, ry, rw, rh, SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
+        unsafe {
+            SendMessageW(hwnd, WM_SETICON, ICON_BIG, icon_lg);
+            SendMessageW(hwnd, WM_SETICON, ICON_SMALL, icon_sm);
+        }
+
+        let state = SetupState {
+            mode,
+            result: SetupResult::default(),
+            hwnd,
+            canvas: Canvas::empty(),
+            fonts: SetupFonts::create(real_dpi),
+            dpi: real_dpi,
+            hits: Vec::with_capacity(8),
+            hover: None,
+            tracking_leave: false,
+            done: false,
+        };
+        SETUP_STATE.with(|c| {
+            *c.borrow_mut() = Some(state);
+        });
+
+        unsafe {
+            ShowWindow(hwnd, SW_SHOWNORMAL);
+            SetForegroundWindow(hwnd);
+            SetFocus(hwnd);
+            let mut msg: MSG = zeroed();
+            while GetMessageW(&mut msg, 0, 0, 0) > 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+
+        let out = SETUP_STATE.with(|c| {
+            if let Some(mut st) = c.borrow_mut().take() {
+                st.canvas.destroy();
+                st.fonts.destroy();
+                unsafe {
+                    DestroyWindow(st.hwnd);
+                }
+                st.result
+            } else {
+                SetupResult::default()
+            }
+        });
+        unsafe {
+            if icon_sm != 0 {
+                DestroyIcon(icon_sm);
+            }
+            if icon_lg != 0 {
+                DestroyIcon(icon_lg);
+            }
+        }
+        out
+    }
+}
+
+// ---------- Interactive Starter Customization Menu (Theme, HiDPI & Accessibility) ----------
+
+mod starter_ui {
+    use super::*;
+
+    const STARTER_CLASS: &str = "SearchifyStarterClass";
+    const ACCENT_SWATCHES: [(u32, &str); 6] = [
+        (rgb(10, 132, 255), "Blue"),
+        (rgb(94, 92, 230), "Indigo"),
+        (rgb(48, 209, 88), "Emerald"),
+        (rgb(255, 159, 10), "Amber"),
+        (rgb(255, 69, 96), "Rose"),
+        (rgb(100, 210, 255), "Cyan"),
+    ];
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Step {
+        Theme,
+        Display,
+        Accessibility,
+        QuickStart,
+    }
+
+    impl Step {
+        const ALL: [Step; 4] = [Step::Theme, Step::Display, Step::Accessibility, Step::QuickStart];
+        fn index(self) -> usize {
+            match self {
+                Step::Theme => 0,
+                Step::Display => 1,
+                Step::Accessibility => 2,
+                Step::QuickStart => 3,
+            }
+        }
+        fn label(self) -> &'static str {
+            match self {
+                Step::Theme => "Theme & Look",
+                Step::Display => "Display & HiDPI",
+                Step::Accessibility => "Accessibility",
+                Step::QuickStart => "Quick Start",
+            }
+        }
+        fn next(self) -> Option<Step> {
+            match self {
+                Step::Theme => Some(Step::Display),
+                Step::Display => Some(Step::Accessibility),
+                Step::Accessibility => Some(Step::QuickStart),
+                Step::QuickStart => None,
+            }
+        }
+        fn prev(self) -> Option<Step> {
+            match self {
+                Step::Theme => None,
+                Step::Display => Some(Step::Theme),
+                Step::Accessibility => Some(Step::Display),
+                Step::QuickStart => Some(Step::Accessibility),
+            }
+        }
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum HitAction {
+        Close,
+        Skip,
+        Back,
+        Next,
+        GoStep(Step),
+        SetUiTheme(UiTheme),
+        SetAppearance(AppearanceStyle),
+        SetPillPreset(ThemePreset),
+        SetAccent(u32),
+        SetUiScale(f32),
+        SetWidgetSize(u8), // 0=Compact, 1=Standard, 2=Large
+        SetFont(FontChoice),
+        SetFontSize(f32),
+        SetCorner(f32),
+        ToggleHighContrast,
+        ToggleReducedMotion,
+        ToggleBoldFocus,
+        ToggleLargeTargets,
+        ToggleEnterHint,
+        SyncWinA11y,
+        SetEngine(SearchEngine),
+        ToggleHotkey,
+        SetHotkeyPreset(usize),
+        ToggleCalc,
+        ToggleLaunchLogin,
+    }
+
+    struct StarterHit {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        action: HitAction,
+    }
+
+    impl StarterHit {
+        fn contains(&self, px: f32, py: f32) -> bool {
+            px >= self.x && px <= self.x + self.w && py >= self.y && py <= self.y + self.h
+        }
+    }
+
+    struct StarterFonts {
+        title: HFONT,
+        heading: HFONT,
+        body: HFONT,
+        body_bold: HFONT,
+        small: HFONT,
+        small_bold: HFONT,
+        mono_sm: HFONT,
+    }
+
+    impl StarterFonts {
+        fn create(dpi: f32) -> Self {
+            let px = |v: f32| (v * dpi).round().max(10.0) as i32;
+            Self {
+                title: win32_ext::make_font("Segoe UI", px(17.5), 600, true),
+                heading: win32_ext::make_font("Segoe UI", px(14.5), 600, true),
+                body: win32_ext::make_font("Segoe UI", px(12.5), 400, true),
+                body_bold: win32_ext::make_font("Segoe UI", px(12.5), 600, true),
+                small: win32_ext::make_font("Segoe UI", px(11.0), 400, true),
+                small_bold: win32_ext::make_font("Segoe UI", px(11.0), 600, true),
+                mono_sm: win32_ext::make_font("Consolas", px(11.0), 400, true),
+            }
+        }
+        fn destroy(&mut self) {
+            win32_ext::delete_font(&mut self.title);
+            win32_ext::delete_font(&mut self.heading);
+            win32_ext::delete_font(&mut self.body);
+            win32_ext::delete_font(&mut self.body_bold);
+            win32_ext::delete_font(&mut self.small);
+            win32_ext::delete_font(&mut self.small_bold);
+            win32_ext::delete_font(&mut self.mono_sm);
+        }
+    }
+
+    struct StarterState {
+        settings: Settings,
+        original_login: bool,
+        step: Step,
+        hwnd: HWND,
+        canvas: Canvas,
+        fonts: StarterFonts,
+        win_dpi: f32,
+        eff_dpi: f32,
+        hits: Vec<StarterHit>,
+        hover: Option<HitAction>,
+        tracking_leave: bool,
+        status_msg: String,
+        applied: bool,
+    }
+
+    thread_local! {
+        static STARTER_STATE: RefCell<Option<StarterState>> = const { RefCell::new(None) };
+    }
+
+    fn with_starter<R>(f: impl FnOnce(&mut StarterState) -> R) -> Option<R> {
+        STARTER_STATE.with(|c| c.try_borrow_mut().ok()?.as_mut().map(f))
+    }
+
+    fn compute_eff_dpi(win_dpi: f32, ui_scale: f32) -> f32 {
+        (win_dpi * ui_scale.clamp(0.85, 1.35)).clamp(0.85, 2.25)
+    }
+
+    fn resize_for_dpi(st: &mut StarterState) {
+        let new_eff = compute_eff_dpi(st.win_dpi, st.settings.ui_scale);
+        if (new_eff - st.eff_dpi).abs() < 0.02 {
+            return;
+        }
+        st.eff_dpi = new_eff;
+        st.fonts.destroy();
+        st.fonts = StarterFonts::create(st.eff_dpi);
+        let wa = desktop_layer::primary_work_area();
+        let max_w = (wa.right - wa.left - 32).max(520);
+        let max_h = (wa.bottom - wa.top - 32).max(420);
+        let pw = (684.0 * st.eff_dpi).round().min(max_w as f32) as i32;
+        let ph = (512.0 * st.eff_dpi).round().min(max_h as f32) as i32;
+        let mut rc = RECT::default();
+        unsafe { GetWindowRect(st.hwnd, &mut rc) };
+        let cx = (rc.left + rc.right) / 2;
+        let cy = (rc.top + rc.bottom) / 2;
+        let nx = (cx - pw / 2).clamp(wa.left + 8, (wa.right - pw - 8).max(wa.left + 8));
+        let ny = (cy - ph / 2).clamp(wa.top + 8, (wa.bottom - ph - 8).max(wa.top + 8));
+        unsafe {
+            let _ = SetWindowPos(st.hwnd, 0, nx, ny, pw, ph, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+
+    fn draw_toggle_pal(canvas: &mut Canvas, x: f32, y: f32, w: f32, h: f32, on: bool, p: &UiPalette) {
+        let track = if on { p.accent } else { p.toggle_off };
+        let r = h * 0.5;
+        canvas.fill_round_rect(x, y, w, h, r, track, 1.0);
+        if p.high_contrast {
+            canvas.stroke_round_rect(x, y, w, h, r, 1.2, if on { rgb(255, 255, 255) } else { p.card_border }, 1.0);
+        }
+        let kr = (h - 4.0).max(4.0) * 0.5;
+        let kx = if on { x + w - 2.0 - kr } else { x + 2.0 + kr };
+        canvas.fill_circle(kx, y + h * 0.5, kr, rgb(252, 252, 254), 1.0);
+    }
+
+    fn draw_chip(
+        canvas: &mut Canvas,
+        font: HFONT,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        label: &str,
+        selected: bool,
+        hovered: bool,
+        p: &UiPalette,
+        dpi: f32,
+    ) {
+        let r = 7.0 * dpi;
+        let bg = if selected {
+            p.accent
+        } else if hovered {
+            p.btn_sec_hover
+        } else {
+            p.btn_sec_bg
+        };
+        canvas.fill_round_rect(x, y, w, h, r, bg, 1.0);
+        if !selected || p.high_contrast {
+            let bc = if selected { rgb(255, 255, 255) } else { p.card_border };
+            canvas.stroke_round_rect(x, y, w, h, r, if p.high_contrast { 1.4 } else { 1.0 }, bc, 1.0);
+        }
+        let fg = if selected { rgb(255, 255, 255) } else { p.text_primary };
+        canvas.draw_text_opaque(
+            x.round() as i32,
+            y.round() as i32,
+            w.round() as i32,
+            h.round() as i32,
+            label,
+            font,
+            fg,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+        );
+    }
+
+    fn draw_mini_theme_card(
+        canvas: &mut Canvas,
+        fonts: &StarterFonts,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        theme: UiTheme,
+        selected: bool,
+        hovered: bool,
+        p: &UiPalette,
+        dpi: f32,
+    ) {
+        let r = 10.0 * dpi;
+        let bg = if hovered { p.row_hover } else { p.card_bg };
+        canvas.fill_round_rect(x, y, w, h, r, bg, 1.0);
+        let bw = if selected { 2.0 * dpi } else if p.high_contrast { 1.5 } else { 1.0 };
+        let bc = if selected { p.accent } else { p.card_border };
+        canvas.stroke_round_rect(x, y, w, h, r, bw, bc, 1.0);
+
+        // Mini preview viewport inside card
+        let vx = x + 9.0 * dpi;
+        let vy = y + 9.0 * dpi;
+        let vw = w - 18.0 * dpi;
+        let vh = 46.0 * dpi;
+        let vr = 6.0 * dpi;
+        match theme {
+            UiTheme::Dark => {
+                canvas.fill_round_rect(vx, vy, vw, vh, vr, rgb(22, 24, 28), 1.0);
+                canvas.fill_round_rect(vx + 8.0 * dpi, vy + 15.0 * dpi, vw - 16.0 * dpi, 16.0 * dpi, 8.0 * dpi, rgb(42, 44, 50), 1.0);
+                canvas.stroke_round_rect(vx + 8.0 * dpi, vy + 15.0 * dpi, vw - 16.0 * dpi, 16.0 * dpi, 8.0 * dpi, 1.0, p.accent, 0.9);
+            }
+            UiTheme::Light => {
+                canvas.fill_round_rect(vx, vy, vw, vh, vr, rgb(228, 232, 240), 1.0);
+                canvas.fill_round_rect(vx + 8.0 * dpi, vy + 15.0 * dpi, vw - 16.0 * dpi, 16.0 * dpi, 8.0 * dpi, rgb(255, 255, 255), 1.0);
+                canvas.stroke_round_rect(vx + 8.0 * dpi, vy + 15.0 * dpi, vw - 16.0 * dpi, 16.0 * dpi, 8.0 * dpi, 1.0, p.accent, 0.9);
+            }
+            UiTheme::System => {
+                // Split dark / light preview
+                canvas.fill_round_rect(vx, vy, vw, vh, vr, rgb(22, 24, 28), 1.0);
+                canvas.fill_rect(vx + vw * 0.5, vy, vw * 0.5, vh, rgb(232, 236, 242), 1.0);
+                canvas.stroke_round_rect(vx, vy, vw, vh, vr, 1.0, p.card_border, 0.8);
+                canvas.fill_round_rect(vx + 8.0 * dpi, vy + 15.0 * dpi, vw - 16.0 * dpi, 16.0 * dpi, 8.0 * dpi, rgb(64, 70, 84), 0.95);
+                canvas.stroke_round_rect(vx + 8.0 * dpi, vy + 15.0 * dpi, vw - 16.0 * dpi, 16.0 * dpi, 8.0 * dpi, 1.0, p.accent, 0.9);
+            }
+        }
+        let lbl = match theme {
+            UiTheme::Dark => "Dark",
+            UiTheme::Light => "Light",
+            UiTheme::System => "Match Windows",
+        };
+        canvas.draw_text_opaque(
+            (x + 8.0 * dpi) as i32,
+            (vy + vh + 5.0 * dpi) as i32,
+            (w - 16.0 * dpi) as i32,
+            (20.0 * dpi) as i32,
+            lbl,
+            if selected { fonts.small_bold } else { fonts.small },
+            if selected { p.accent } else { p.text_primary },
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+        );
+    }
+
+    fn render_starter(st: &mut StarterState, hdc_dst: HDC) {
+        let mut rc = RECT::default();
+        unsafe { GetClientRect(st.hwnd, &mut rc) };
+        let cw = (rc.right - rc.left).max(1);
+        let ch = (rc.bottom - rc.top).max(1);
+        if !st.canvas.ensure(cw, ch) {
+            return;
+        }
+        let dpi = st.eff_dpi;
+        let s = |v: f32| v * dpi;
+        let w = cw as f32;
+        let h = ch as f32;
+        let p = st.settings.ui_palette();
+        let border_w = if p.high_contrast { 1.6 } else { 1.0 };
+
+        st.hits.clear();
+
+        // Main surface
+        st.canvas.fill_opaque(p.content_bg);
+
+        // Header bar
+        let hdr_h = s(54.0);
+        st.canvas.fill_rect(0.0, 0.0, w, hdr_h, p.sidebar_bg, 1.0);
+        st.canvas.fill_rect(0.0, hdr_h - 1.0, w, 1.0, p.divider, 1.0);
+
+        // Left sidebar
+        let sb_w = s(174.0);
+        let footer_h = s(62.0);
+        let footer_y = h - footer_h;
+        st.canvas.fill_rect(0.0, hdr_h, sb_w, footer_y - hdr_h, p.sidebar_bg, 1.0);
+        st.canvas.fill_rect(sb_w - 1.0, hdr_h, 1.0, footer_y - hdr_h, p.divider, 1.0);
+
+        // Footer bar
+        st.canvas.fill_rect(0.0, footer_y, w, footer_h, p.sidebar_bg, 1.0);
+        st.canvas.fill_rect(0.0, footer_y, w, 1.0, p.divider, 1.0);
+
+        // Subtle outer border
+        st.canvas.stroke_round_rect(0.5, 0.5, w - 1.0, h - 1.0, s(8.0), border_w, p.card_border, 0.9);
+
+        // Header badge & title
+        let ic_cx = s(30.0);
+        let ic_cy = hdr_h * 0.5;
+        st.canvas.fill_circle(ic_cx, ic_cy, s(14.0), if p.is_light { rgb(255, 255, 255) } else { rgb(28, 28, 32) }, 1.0);
+        st.canvas.stroke_circle(ic_cx, ic_cy, s(14.0), 1.25, p.card_border, 1.0);
+        st.canvas.icon_search(ic_cx, ic_cy, s(14.5), if p.is_light { p.text_primary } else { rgb(236, 236, 240) }, 1.0);
+
+        let title_txt = "Welcome to Searchify";
+        let (tw_hdr, _) = st.canvas.measure_text(st.fonts.heading, title_txt);
+        st.canvas.draw_text_opaque(
+            s(52.0) as i32,
+            0,
+            tw_hdr + s(10.0) as i32,
+            hdr_h as i32,
+            title_txt,
+            st.fonts.heading,
+            p.text_primary,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        );
+        // Version pill
+        let (vw_b, _) = st.canvas.measure_text(st.fonts.small, APP_VERSION_LABEL);
+        let vpill_w = vw_b as f32 + s(16.0);
+        let vpill_h = s(21.0);
+        let vpill_x = s(52.0) + tw_hdr as f32 + s(12.0);
+        let vpill_y = (hdr_h - vpill_h) * 0.5;
+        let vpill_bg = if p.is_light { lerp_rgb(p.accent, rgb(255, 255, 255), 0.86) } else { lerp_rgb(p.accent, rgb(18, 18, 22), 0.78) };
+        st.canvas.fill_round_rect(vpill_x, vpill_y, vpill_w, vpill_h, vpill_h * 0.5, vpill_bg, 1.0);
+        st.canvas.stroke_round_rect(vpill_x, vpill_y, vpill_w, vpill_h, vpill_h * 0.5, 1.0, p.accent, 0.45);
+        st.canvas.draw_text_opaque(
+            vpill_x as i32,
+            vpill_y as i32,
+            vpill_w as i32,
+            vpill_h as i32,
+            APP_VERSION_LABEL,
+            st.fonts.small_bold,
+            p.accent,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+        );
+
+        // Close button
+        let cls_w = s(46.0);
+        let cls_x = w - cls_w;
+        let cls_hov = st.hover == Some(HitAction::Close);
+        if cls_hov {
+            st.canvas.fill_rect(cls_x, 1.0, cls_w - 1.0, hdr_h - 2.0, p.danger, 1.0);
+        }
+        st.canvas.icon_clear(
+            cls_x + cls_w * 0.5,
+            ic_cy,
+            s(15.5),
+            if cls_hov { rgb(255, 255, 255) } else { p.text_primary },
+            if cls_hov { 1.0 } else { 0.85 },
+        );
+        st.hits.push(StarterHit { x: cls_x, y: 0.0, w: cls_w, h: hdr_h, action: HitAction::Close });
+
+        // Sidebar step list
+        let mut sy = hdr_h + s(16.0);
+        let step_h = s(38.0);
+        for step in Step::ALL {
+            let active = st.step == step;
+            let act = HitAction::GoStep(step);
+            let hov = st.hover == Some(act);
+            let sx = s(10.0);
+            let sw = sb_w - s(20.0);
+            if active {
+                st.canvas.fill_round_rect(sx, sy, sw, step_h, s(8.0), p.accent, 1.0);
+            } else if hov {
+                st.canvas.fill_round_rect(sx, sy, sw, step_h, s(8.0), p.row_hover, 1.0);
+            }
+            // Step number circle
+            let num_cx = sx + s(17.0);
+            let num_cy = sy + step_h * 0.5;
+            let completed = step.index() < st.step.index();
+            let c_bg = if active {
+                rgb(255, 255, 255)
+            } else if completed {
+                p.accent
+            } else {
+                p.btn_sec_bg
+            };
+            st.canvas.fill_circle(num_cx, num_cy, s(9.5), c_bg, if active { 0.25 } else { 1.0 });
+            if completed && !active {
+                st.canvas.icon_check(num_cx, num_cy, s(10.5), rgb(255, 255, 255), 1.0);
+            } else {
+                st.canvas.draw_text_opaque(
+                    (num_cx - s(10.0)) as i32,
+                    (num_cy - s(10.0)) as i32,
+                    s(20.0) as i32,
+                    s(20.0) as i32,
+                    &format!("{}", step.index() + 1),
+                    st.fonts.small_bold,
+                    if active { rgb(255, 255, 255) } else { p.text_muted },
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                );
+            }
+            st.canvas.draw_text_opaque(
+                (sx + s(34.0)) as i32,
+                sy as i32,
+                (sw - s(40.0)) as i32,
+                step_h as i32,
+                step.label(),
+                if active { st.fonts.body_bold } else { st.fonts.body },
+                if active { rgb(255, 255, 255) } else { p.text_primary },
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+            );
+            st.hits.push(StarterHit { x: sx, y: sy, w: sw, h: step_h, action: act });
+            sy += step_h + s(6.0);
+        }
+
+        // Content area
+        let cx0 = sb_w + s(22.0);
+        let cw_area = w - sb_w - s(44.0);
+        let mut y = hdr_h + s(18.0);
+
+        let draw_card = |canvas: &mut Canvas, cy: f32, ch_c: f32| {
+            canvas.fill_round_rect(cx0, cy, cw_area, ch_c, s(10.0), p.card_bg, 1.0);
+            canvas.stroke_round_rect(cx0, cy, cw_area, ch_c, s(10.0), border_w, p.card_border, 1.0);
+        };
+
+        match st.step {
+            Step::Theme => {
+                st.canvas.draw_text_opaque(cx0 as i32, y as i32, cw_area as i32, s(24.0) as i32, "Choose your theme & look", st.fonts.title, p.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                y += s(24.0);
+                st.canvas.draw_text_opaque(cx0 as i32, y as i32, cw_area as i32, s(18.0) as i32, "Switch between Dark, Light, or match Windows — previews update live.", st.fonts.small, p.text_muted, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                y += s(24.0);
+
+                // Live pill preview card
+                let prev_h = s(68.0);
+                draw_card(&mut st.canvas, y, prev_h);
+                let (pbg, ptxt, phint, pbdr) = st.settings.colors();
+                let pw_mini = (cw_area - s(56.0)).min(s(360.0));
+                let ph_mini = s(38.0);
+                let px_m = cx0 + (cw_area - pw_mini) * 0.5;
+                let py_m = y + (prev_h - ph_mini) * 0.5;
+                let pr_m = (st.settings.corner_radius * dpi * 0.85).min(ph_mini * 0.5);
+                if st.settings.appearance_style == AppearanceStyle::LiquidGlass && !st.settings.high_contrast {
+                    st.canvas.fill_liquid_glass_panel(px_m, py_m, pw_mini, ph_mini, pr_m, dpi, pbg, 0.92, true, 0.6, 0.6, st.settings.accent_color);
+                } else {
+                    st.canvas.fill_round_rect(px_m, py_m, pw_mini, ph_mini, pr_m, pbg, 1.0);
+                    let bw = if st.settings.focus_ring_bold { 2.4 * dpi } else if st.settings.high_contrast { 1.8 * dpi } else { 1.2 * dpi };
+                    st.canvas.stroke_round_rect(px_m, py_m, pw_mini, ph_mini, pr_m, bw, if st.settings.focus_ring_bold { st.settings.accent_color } else { pbdr }, 1.0);
+                }
+                st.canvas.icon_search(px_m + s(20.0), py_m + ph_mini * 0.5, s(14.0), if st.settings.tint_icons_accent { st.settings.accent_color } else { phint }, 1.0);
+                st.canvas.draw_text_opaque(
+                    (px_m + s(38.0)) as i32, py_m as i32, (pw_mini - s(96.0)) as i32, ph_mini as i32,
+                    "Search anything…   2+2", st.fonts.body, ptxt, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                );
+                if st.settings.calc_enabled {
+                    st.canvas.draw_text_opaque(
+                        (px_m + pw_mini - s(56.0)) as i32, py_m as i32, s(42.0) as i32, ph_mini as i32,
+                        "= 4", st.fonts.body_bold, phint, 0x0002 | DT_VCENTER | DT_SINGLELINE,
+                    );
+                }
+                y += prev_h + s(14.0);
+
+                // 3 Theme cards: Dark, Light, Match Windows
+                let gap = s(10.0);
+                let card_w = (cw_area - gap * 2.0) / 3.0;
+                let card_h = s(86.0);
+                for (i, th) in UiTheme::ALL.iter().enumerate() {
+                    let tx = cx0 + (card_w + gap) * i as f32;
+                    let act = HitAction::SetUiTheme(*th);
+                    draw_mini_theme_card(&mut st.canvas, &st.fonts, tx, y, card_w, card_h, *th, st.settings.ui_theme == *th, st.hover == Some(act), &p, dpi);
+                    st.hits.push(StarterHit { x: tx, y, w: card_w, h: card_h, action: act });
+                }
+                y += card_h + s(14.0);
+
+                // Style + Pill Preset + Accent card
+                let opt_h = s(126.0);
+                draw_card(&mut st.canvas, y, opt_h);
+                let row_h = s(42.0);
+                // Row 1: Appearance Style
+                st.canvas.draw_text_opaque((cx0 + s(14.0)) as i32, y as i32, s(120.0) as i32, row_h as i32, "Surface style", st.fonts.body_bold, p.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                let mut bx = cx0 + cw_area - s(14.0) - s(196.0);
+                for (lbl, st_val, cw_b) in [("Classic", AppearanceStyle::Classic, s(86.0)), ("Liquid Glass", AppearanceStyle::LiquidGlass, s(102.0))] {
+                    let act = HitAction::SetAppearance(st_val);
+                    draw_chip(&mut st.canvas, st.fonts.small_bold, bx, y + s(8.0), cw_b, s(26.0), lbl, st.settings.appearance_style == st_val, st.hover == Some(act), &p, dpi);
+                    st.hits.push(StarterHit { x: bx, y: y + s(8.0), w: cw_b, h: s(26.0), action: act });
+                    bx += cw_b + s(8.0);
+                }
+                st.canvas.fill_rect(cx0 + s(14.0), y + row_h, cw_area - s(28.0), 1.0, p.divider, 1.0);
+
+                // Row 2: Pill Preset
+                let r2 = y + row_h;
+                st.canvas.draw_text_opaque((cx0 + s(14.0)) as i32, r2 as i32, s(110.0) as i32, row_h as i32, "Pill colors", st.fonts.body_bold, p.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                let presets = [("Charcoal", ThemePreset::DarkCharcoal), ("OLED", ThemePreset::MidnightOled), ("Slate", ThemePreset::FrostedSlate), ("Light", ThemePreset::Light)];
+                let p_chip_w = s(68.0);
+                let p_start = cx0 + cw_area - s(14.0) - (p_chip_w * 4.0 + s(6.0) * 3.0);
+                for (i, (lbl, pr)) in presets.iter().enumerate() {
+                    let px = p_start + (p_chip_w + s(6.0)) * i as f32;
+                    let act = HitAction::SetPillPreset(*pr);
+                    draw_chip(&mut st.canvas, st.fonts.small, px, r2 + s(8.0), p_chip_w, s(26.0), lbl, st.settings.theme_preset == *pr, st.hover == Some(act), &p, dpi);
+                    st.hits.push(StarterHit { x: px, y: r2 + s(8.0), w: p_chip_w, h: s(26.0), action: act });
+                }
+                st.canvas.fill_rect(cx0 + s(14.0), r2 + row_h, cw_area - s(28.0), 1.0, p.divider, 1.0);
+
+                // Row 3: Accent Color Swatches
+                let r3 = r2 + row_h;
+                st.canvas.draw_text_opaque((cx0 + s(14.0)) as i32, r3 as i32, s(120.0) as i32, row_h as i32, "Accent color", st.fonts.body_bold, p.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                let sw_sz = s(22.0);
+                let sw_gap = s(10.0);
+                let sw_start = cx0 + cw_area - s(14.0) - (sw_sz * ACCENT_SWATCHES.len() as f32 + sw_gap * (ACCENT_SWATCHES.len() - 1) as f32);
+                for (i, (col, _)) in ACCENT_SWATCHES.iter().enumerate() {
+                    let scx = sw_start + (sw_sz + sw_gap) * i as f32 + sw_sz * 0.5;
+                    let scy = r3 + row_h * 0.5;
+                    let act = HitAction::SetAccent(*col);
+                    let sel = st.settings.accent_color == *col;
+                    if sel {
+                        st.canvas.stroke_circle(scx, scy, sw_sz * 0.5 + s(3.0), 1.8 * dpi, *col, 1.0);
+                    } else if st.hover == Some(act) {
+                        st.canvas.stroke_circle(scx, scy, sw_sz * 0.5 + s(2.5), 1.2 * dpi, p.text_muted, 0.7);
+                    }
+                    st.canvas.fill_circle(scx, scy, sw_sz * 0.5, *col, 1.0);
+                    if sel {
+                        st.canvas.icon_check(scx, scy, s(11.0), rgb(255, 255, 255), 1.0);
+                    }
+                    st.hits.push(StarterHit { x: scx - sw_sz * 0.65, y: scy - sw_sz * 0.65, w: sw_sz * 1.3, h: sw_sz * 1.3, action: act });
+                }
+            }
+            Step::Display => {
+                st.canvas.draw_text_opaque(cx0 as i32, y as i32, cw_area as i32, s(24.0) as i32, "Display & High-DPI Scaling", st.fonts.title, p.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                y += s(24.0);
+                st.canvas.draw_text_opaque(cx0 as i32, y as i32, cw_area as i32, s(18.0) as i32, "Crisp per-monitor DPI rendering plus an optional custom UI scale.", st.fonts.small, p.text_muted, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                y += s(26.0);
+
+                // Live DPI readout banner
+                let info_h = s(52.0);
+                draw_card(&mut st.canvas, y, info_h);
+                let mon_dpi = (st.win_dpi * 96.0).round() as i32;
+                let mon_pct = (st.win_dpi * 100.0).round() as i32;
+                let ui_pct = (st.settings.ui_scale * 100.0).round() as i32;
+                let eff_pct = (st.win_dpi * st.settings.ui_scale * 100.0).round() as i32;
+                st.canvas.draw_text_opaque(
+                    (cx0 + s(16.0)) as i32, (y + s(8.0)) as i32, (cw_area - s(32.0)) as i32, s(18.0) as i32,
+                    &format!("Detected display: {} DPI ({}%)", mon_dpi, mon_pct),
+                    st.fonts.body_bold, p.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                );
+                st.canvas.draw_text_opaque(
+                    (cx0 + s(16.0)) as i32, (y + s(27.0)) as i32, (cw_area - s(32.0)) as i32, s(16.0) as i32,
+                    &format!("App UI scale: {}%  ·  Effective crisp scale: {}%", ui_pct, eff_pct),
+                    st.fonts.mono_sm, p.accent, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                );
+                y += info_h + s(14.0);
+
+                // Scale & geometry card
+                let row_h = s(48.0);
+                draw_card(&mut st.canvas, y, row_h * 5.0);
+
+                // Row 1: UI Scale presets
+                st.canvas.draw_text_opaque((cx0 + s(14.0)) as i32, y as i32, s(120.0) as i32, row_h as i32, "UI scale", st.fonts.body_bold, p.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                let scales: [(f32, &str); 5] = [(0.85, "85%"), (1.0, "100%"), (1.25, "125%"), (1.5, "150%"), (1.75, "175%")];
+                let sc_w = s(52.0);
+                let sc_start = cx0 + cw_area - s(14.0) - (sc_w * 5.0 + s(6.0) * 4.0);
+                for (i, (val, lbl)) in scales.iter().enumerate() {
+                    let bx = sc_start + (sc_w + s(6.0)) * i as f32;
+                    let act = HitAction::SetUiScale(*val);
+                    let sel = (st.settings.ui_scale - *val).abs() < 0.04;
+                    draw_chip(&mut st.canvas, st.fonts.small_bold, bx, y + s(10.0), sc_w, s(28.0), lbl, sel, st.hover == Some(act), &p, dpi);
+                    st.hits.push(StarterHit { x: bx, y: y + s(10.0), w: sc_w, h: s(28.0), action: act });
+                }
+                st.canvas.fill_rect(cx0 + s(14.0), y + row_h, cw_area - s(28.0), 1.0, p.divider, 1.0);
+
+                // Row 2: Widget size
+                let r2 = y + row_h;
+                st.canvas.draw_text_opaque((cx0 + s(14.0)) as i32, r2 as i32, s(120.0) as i32, row_h as i32, "Widget size", st.fonts.body_bold, p.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                let sizes = [(0u8, "Compact", 340.0f32), (1u8, "Standard", 420.0f32), (2u8, "Large", 520.0f32)];
+                let sz_w = s(80.0);
+                let sz_start = cx0 + cw_area - s(14.0) - (sz_w * 3.0 + s(6.0) * 2.0);
+                for (i, (id, lbl, target_w)) in sizes.iter().enumerate() {
+                    let bx = sz_start + (sz_w + s(6.0)) * i as f32;
+                    let act = HitAction::SetWidgetSize(*id);
+                    let sel = (st.settings.width - *target_w).abs() < 25.0;
+                    draw_chip(&mut st.canvas, st.fonts.small_bold, bx, r2 + s(10.0), sz_w, s(28.0), lbl, sel, st.hover == Some(act), &p, dpi);
+                    st.hits.push(StarterHit { x: bx, y: r2 + s(10.0), w: sz_w, h: s(28.0), action: act });
+                }
+                st.canvas.fill_rect(cx0 + s(14.0), r2 + row_h, cw_area - s(28.0), 1.0, p.divider, 1.0);
+
+                // Row 3: Font Family
+                let r3 = r2 + row_h;
+                st.canvas.draw_text_opaque((cx0 + s(14.0)) as i32, r3 as i32, s(120.0) as i32, row_h as i32, "Font style", st.fonts.body_bold, p.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                let f_opts = [("Sans (Segoe UI)", FontChoice::Sans, s(118.0)), ("Mono (Consolas)", FontChoice::Mono, s(118.0))];
+                let mut fx = cx0 + cw_area - s(14.0) - s(244.0);
+                for (lbl, fc, fw) in f_opts {
+                    let act = HitAction::SetFont(fc);
+                    draw_chip(&mut st.canvas, st.fonts.small_bold, fx, r3 + s(10.0), fw, s(28.0), lbl, st.settings.font_choice == fc, st.hover == Some(act), &p, dpi);
+                    st.hits.push(StarterHit { x: fx, y: r3 + s(10.0), w: fw, h: s(28.0), action: act });
+                    fx += fw + s(8.0);
+                }
+                st.canvas.fill_rect(cx0 + s(14.0), r3 + row_h, cw_area - s(28.0), 1.0, p.divider, 1.0);
+
+                // Row 4: Font Size
+                let r4 = r3 + row_h;
+                st.canvas.draw_text_opaque((cx0 + s(14.0)) as i32, r4 as i32, s(120.0) as i32, row_h as i32, "Text size", st.fonts.body_bold, p.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                let fs_opts = [(13.0f32, "13 px"), (16.0, "16 px"), (18.0, "18 px"), (21.0, "21 px")];
+                let fs_w = s(60.0);
+                let fs_start = cx0 + cw_area - s(14.0) - (fs_w * 4.0 + s(6.0) * 3.0);
+                for (i, (val, lbl)) in fs_opts.iter().enumerate() {
+                    let bx = fs_start + (fs_w + s(6.0)) * i as f32;
+                    let act = HitAction::SetFontSize(*val);
+                    let sel = (st.settings.font_size - *val).abs() < 1.0;
+                    draw_chip(&mut st.canvas, st.fonts.small_bold, bx, r4 + s(10.0), fs_w, s(28.0), lbl, sel, st.hover == Some(act), &p, dpi);
+                    st.hits.push(StarterHit { x: bx, y: r4 + s(10.0), w: fs_w, h: s(28.0), action: act });
+                }
+                st.canvas.fill_rect(cx0 + s(14.0), r4 + row_h, cw_area - s(28.0), 1.0, p.divider, 1.0);
+
+                // Row 5: Corner Shape
+                let r5 = r4 + row_h;
+                st.canvas.draw_text_opaque((cx0 + s(14.0)) as i32, r5 as i32, s(120.0) as i32, row_h as i32, "Corner shape", st.fonts.body_bold, p.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                let c_opts = [(4.0f32, "Sharp"), (12.0, "Rounded"), (24.0, "Pill")];
+                let c_w = s(78.0);
+                let c_start = cx0 + cw_area - s(14.0) - (c_w * 3.0 + s(6.0) * 2.0);
+                for (i, (val, lbl)) in c_opts.iter().enumerate() {
+                    let bx = c_start + (c_w + s(6.0)) * i as f32;
+                    let act = HitAction::SetCorner(*val);
+                    let sel = (st.settings.corner_radius - *val).abs() < 4.5;
+                    draw_chip(&mut st.canvas, st.fonts.small_bold, bx, r5 + s(10.0), c_w, s(28.0), lbl, sel, st.hover == Some(act), &p, dpi);
+                    st.hits.push(StarterHit { x: bx, y: r5 + s(10.0), w: c_w, h: s(28.0), action: act });
+                }
+            }
+            Step::Accessibility => {
+                st.canvas.draw_text_opaque(cx0 as i32, y as i32, cw_area as i32, s(24.0) as i32, "Accessibility", st.fonts.title, p.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                y += s(24.0);
+                st.canvas.draw_text_opaque(cx0 as i32, y as i32, cw_area as i32, s(18.0) as i32, "Optimize contrast, motion, focus visibility, and target sizes.", st.fonts.small, p.text_muted, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                y += s(26.0);
+
+                let row_h = s(50.0);
+                draw_card(&mut st.canvas, y, row_h * 5.0);
+                let rows: [(&str, &str, bool, HitAction); 5] = [
+                    ("High contrast mode", "Stronger borders, solid backgrounds, sharper text contrast", st.settings.high_contrast, HitAction::ToggleHighContrast),
+                    ("Reduced motion", "Disable glows, bounces, icon motion, and typing animations", st.settings.reduced_motion, HitAction::ToggleReducedMotion),
+                    ("Bold keyboard focus ring", "Thicker accent outline when the search pill is focused", st.settings.focus_ring_bold, HitAction::ToggleBoldFocus),
+                    ("Larger click targets", "Extra height and padding for easier mouse or touch input", st.settings.large_targets, HitAction::ToggleLargeTargets),
+                    ("Always show Enter hint", "Display a clear Enter keycap cue while typing queries", st.settings.show_enter_hint, HitAction::ToggleEnterHint),
+                ];
+                let tw = s(38.0);
+                let th = s(22.0);
+                for (i, (label, sub, on, act)) in rows.iter().enumerate() {
+                    let ry = y + row_h * i as f32;
+                    if i > 0 {
+                        st.canvas.fill_rect(cx0 + s(14.0), ry, cw_area - s(28.0), 1.0, p.divider, 1.0);
+                    }
+                    if st.hover == Some(*act) {
+                        st.canvas.fill_round_rect(cx0 + s(2.0), ry + s(2.0), cw_area - s(4.0), row_h - s(4.0), s(8.0), p.row_hover, 1.0);
+                    }
+                    st.canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (ry + s(7.0)) as i32, (cw_area - s(76.0)) as i32, s(18.0) as i32, label, st.fonts.body_bold, p.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                    st.canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (ry + s(25.0)) as i32, (cw_area - s(76.0)) as i32, s(16.0) as i32, sub, st.fonts.small, p.text_muted, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    draw_toggle_pal(&mut st.canvas, cx0 + cw_area - s(14.0) - tw, ry + (row_h - th) * 0.5, tw, th, *on, &p);
+                    st.hits.push(StarterHit { x: cx0, y: ry, w: cw_area, h: row_h, action: *act });
+                }
+                y += row_h * 5.0 + s(14.0);
+
+                // Sync with Windows Accessibility button
+                let btn_w = s(226.0);
+                let btn_h = s(32.0);
+                let sync_act = HitAction::SyncWinA11y;
+                draw_chip(&mut st.canvas, st.fonts.small_bold, cx0, y, btn_w, btn_h, "Sync Windows Accessibility", false, st.hover == Some(sync_act), &p, dpi);
+                st.hits.push(StarterHit { x: cx0, y, w: btn_w, h: btn_h, action: sync_act });
+                if !st.status_msg.is_empty() {
+                    st.canvas.draw_text_opaque(
+                        (cx0 + btn_w + s(12.0)) as i32, y as i32, (cw_area - btn_w - s(12.0)) as i32, btn_h as i32,
+                        &st.status_msg, st.fonts.small, p.accent, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                    );
+                }
+            }
+            Step::QuickStart => {
+                st.canvas.draw_text_opaque(cx0 as i32, y as i32, cw_area as i32, s(24.0) as i32, "Quick Start Defaults", st.fonts.title, p.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                y += s(24.0);
+                st.canvas.draw_text_opaque(cx0 as i32, y as i32, cw_area as i32, s(18.0) as i32, "Pick your default engine, summon shortcut, and startup behavior.", st.fonts.small, p.text_muted, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                y += s(26.0);
+
+                // Search engine card
+                let eng_h = s(64.0);
+                draw_card(&mut st.canvas, y, eng_h);
+                st.canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (y + s(8.0)) as i32, cw_area as i32, s(16.0) as i32, "Default search engine", st.fonts.small_bold, p.text_muted, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                let engs = [(SearchEngine::DuckDuckGo, "DuckDuckGo"), (SearchEngine::Google, "Google"), (SearchEngine::Brave, "Brave"), (SearchEngine::Startpage, "Startpage")];
+                let ew = (cw_area - s(28.0) - s(6.0) * 3.0) / 4.0;
+                for (i, (eng, lbl)) in engs.iter().enumerate() {
+                    let bx = cx0 + s(14.0) + (ew + s(6.0)) * i as f32;
+                    let act = HitAction::SetEngine(*eng);
+                    draw_chip(&mut st.canvas, st.fonts.small_bold, bx, y + s(28.0), ew, s(26.0), lbl, st.settings.engine == *eng, st.hover == Some(act), &p, dpi);
+                    st.hits.push(StarterHit { x: bx, y: y + s(28.0), w: ew, h: s(26.0), action: act });
+                }
+                y += eng_h + s(14.0);
+
+                // Hotkey card
+                let hk_h = s(92.0);
+                draw_card(&mut st.canvas, y, hk_h);
+                let tw = s(38.0);
+                let th = s(22.0);
+                st.canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (y + s(7.0)) as i32, (cw_area - s(76.0)) as i32, s(18.0) as i32, "Global summon hotkey", st.fonts.body_bold, p.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                st.canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (y + s(25.0)) as i32, (cw_area - s(76.0)) as i32, s(16.0) as i32, &format!("Current: {}  (turn off to use desktop click & tray only)", st.settings.hotkey_str), st.fonts.small, p.text_muted, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                draw_toggle_pal(&mut st.canvas, cx0 + cw_area - s(14.0) - tw, y + s(12.0), tw, th, st.settings.hotkey_enabled, &p);
+                st.hits.push(StarterHit { x: cx0, y, w: cw_area, h: s(46.0), action: HitAction::ToggleHotkey });
+                st.canvas.fill_rect(cx0 + s(14.0), y + s(48.0), cw_area - s(28.0), 1.0, p.divider, 1.0);
+                let h_presets = [(0usize, "Ctrl+Alt+Space"), (1usize, "Alt+Space"), (2usize, "Alt+`")];
+                let hw = (cw_area - s(28.0) - s(8.0) * 2.0) / 3.0;
+                for (i, (idx, lbl)) in h_presets.iter().enumerate() {
+                    let bx = cx0 + s(14.0) + (hw + s(8.0)) * i as f32;
+                    let act = HitAction::SetHotkeyPreset(*idx);
+                    let sel = st.settings.hotkey_str == *lbl;
+                    draw_chip(&mut st.canvas, st.fonts.small_bold, bx, y + s(57.0), hw, s(26.0), lbl, sel, st.hover == Some(act), &p, dpi);
+                    st.hits.push(StarterHit { x: bx, y: y + s(57.0), w: hw, h: s(26.0), action: act });
+                }
+                y += hk_h + s(14.0);
+
+                // Quick Calc & Launch at Login card
+                let row_h = s(50.0);
+                draw_card(&mut st.canvas, y, row_h * 2.0);
+                let q_rows = [
+                    ("Live quick calculator", "Evaluate math like 24*7 right inside the pill", st.settings.calc_enabled, HitAction::ToggleCalc),
+                    ("Launch with Windows", "Start Searchify automatically when you sign in", st.settings.launch_at_login, HitAction::ToggleLaunchLogin),
+                ];
+                for (i, (label, sub, on, act)) in q_rows.iter().enumerate() {
+                    let ry = y + row_h * i as f32;
+                    if i > 0 {
+                        st.canvas.fill_rect(cx0 + s(14.0), ry, cw_area - s(28.0), 1.0, p.divider, 1.0);
+                    }
+                    if st.hover == Some(*act) {
+                        st.canvas.fill_round_rect(cx0 + s(2.0), ry + s(2.0), cw_area - s(4.0), row_h - s(4.0), s(8.0), p.row_hover, 1.0);
+                    }
+                    st.canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (ry + s(7.0)) as i32, (cw_area - s(76.0)) as i32, s(18.0) as i32, label, st.fonts.body_bold, p.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                    st.canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (ry + s(25.0)) as i32, (cw_area - s(76.0)) as i32, s(16.0) as i32, sub, st.fonts.small, p.text_muted, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                    draw_toggle_pal(&mut st.canvas, cx0 + cw_area - s(14.0) - tw, ry + (row_h - th) * 0.5, tw, th, *on, &p);
+                    st.hits.push(StarterHit { x: cx0, y: ry, w: cw_area, h: row_h, action: *act });
+                }
+            }
+        }
+
+        // Footer controls
+        let btn_h = s(34.0);
+        let btn_y = footer_y + (footer_h - btn_h) * 0.5;
+        let step_note = format!(
+            "Step {} of 4  ·  {} mode",
+            st.step.index() + 1,
+            if p.is_light { "Light" } else { "Dark" }
+        );
+        st.canvas.draw_text_opaque(
+            s(18.0) as i32,
+            btn_y as i32,
+            s(210.0) as i32,
+            btn_h as i32,
+            &step_note,
+            st.fonts.small,
+            p.text_muted,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        );
+
+        let is_last = st.step == Step::QuickStart;
+        let primary_lbl = if is_last { "Finish & Launch" } else { "Next" };
+        let primary_w = if is_last { s(138.0) } else { s(98.0) };
+        let px = w - s(22.0) - primary_w;
+        let p_hov = st.hover == Some(HitAction::Next);
+        st.canvas.fill_round_rect(px, btn_y, primary_w, btn_h, s(8.0), if p_hov { p.accent_hover } else { p.accent }, 1.0);
+        st.canvas.draw_text_opaque(
+            px as i32, btn_y as i32, primary_w as i32, btn_h as i32,
+            primary_lbl, st.fonts.body_bold, rgb(255, 255, 255), DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+        );
+        st.hits.push(StarterHit { x: px, y: btn_y, w: primary_w, h: btn_h, action: HitAction::Next });
+
+        let mut left_btn_x = px - s(10.0);
+        if st.step.prev().is_some() {
+            let bw_back = s(84.0);
+            left_btn_x -= bw_back;
+            let b_hov = st.hover == Some(HitAction::Back);
+            st.canvas.fill_round_rect(left_btn_x, btn_y, bw_back, btn_h, s(8.0), if b_hov { p.btn_sec_hover } else { p.btn_sec_bg }, 1.0);
+            st.canvas.stroke_round_rect(left_btn_x, btn_y, bw_back, btn_h, s(8.0), border_w, p.card_border, 1.0);
+            st.canvas.draw_text_opaque(
+                left_btn_x as i32, btn_y as i32, bw_back as i32, btn_h as i32,
+                "Back", st.fonts.body, p.text_primary, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            );
+            st.hits.push(StarterHit { x: left_btn_x, y: btn_y, w: bw_back, h: btn_h, action: HitAction::Back });
+            left_btn_x -= s(10.0);
+        }
+
+        let skip_w = s(92.0);
+        let skip_x = left_btn_x - skip_w;
+        let sk_hov = st.hover == Some(HitAction::Skip);
+        if sk_hov {
+            st.canvas.fill_round_rect(skip_x, btn_y, skip_w, btn_h, s(8.0), p.row_hover, 1.0);
+        }
+        st.canvas.draw_text_opaque(
+            skip_x as i32, btn_y as i32, skip_w as i32, btn_h as i32,
+            "Skip for now", st.fonts.small, p.text_muted, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+        );
+        st.hits.push(StarterHit { x: skip_x, y: btn_y, w: skip_w, h: btn_h, action: HitAction::Skip });
+
+        unsafe {
+            BitBlt(hdc_dst, 0, 0, cw, ch, st.canvas.hdc, 0, 0, SRCCOPY);
+        }
+    }
+
+    fn repaint(hwnd: HWND) {
+        unsafe { InvalidateRect(hwnd, null(), 0); }
+    }
+
+    fn apply_action(st: &mut StarterState, act: HitAction) {
+        let mut sync_dwm = false;
+        let mut need_resize = false;
+        match act {
+            HitAction::Close | HitAction::Skip => {
+                st.settings.starter_completed = true;
+                st.applied = true;
+                unsafe { PostQuitMessage(0); }
+                return;
+            }
+            HitAction::Back => {
+                if let Some(prev) = st.step.prev() {
+                    st.step = prev;
+                    st.status_msg.clear();
+                }
+            }
+            HitAction::Next => {
+                if let Some(next) = st.step.next() {
+                    st.step = next;
+                    st.status_msg.clear();
+                } else {
+                    st.settings.starter_completed = true;
+                    st.applied = true;
+                    unsafe { PostQuitMessage(0); }
+                    return;
+                }
+            }
+            HitAction::GoStep(step) => {
+                st.step = step;
+                st.status_msg.clear();
+            }
+            HitAction::SetUiTheme(th) => {
+                st.settings.ui_theme = th;
+                // Keep the search pill harmonized when picking Light or Dark in starter setup
+                match th {
+                    UiTheme::Light => st.settings.theme_preset = ThemePreset::Light,
+                    UiTheme::Dark => {
+                        if st.settings.theme_preset == ThemePreset::Light {
+                            st.settings.theme_preset = ThemePreset::DarkCharcoal;
+                        }
+                    }
+                    UiTheme::System => {
+                        st.settings.theme_preset = if detect_windows_light_theme() {
+                            ThemePreset::Light
+                        } else {
+                            ThemePreset::DarkCharcoal
+                        };
+                    }
+                }
+                sync_dwm = true;
+            }
+            HitAction::SetAppearance(a) => st.settings.appearance_style = a,
+            HitAction::SetPillPreset(pr) => st.settings.theme_preset = pr,
+            HitAction::SetAccent(col) => st.settings.accent_color = col,
+            HitAction::SetUiScale(sc) => {
+                st.settings.ui_scale = sc.clamp(0.85, 1.75);
+                need_resize = true;
+            }
+            HitAction::SetWidgetSize(id) => {
+                match id {
+                    0 => { st.settings.width = 340.0; st.settings.height = 42.0; }
+                    2 => { st.settings.width = 520.0; st.settings.height = 56.0; }
+                    _ => { st.settings.width = 420.0; st.settings.height = 48.0; }
+                }
+                st.settings.clamp_all();
+            }
+            HitAction::SetFont(fc) => st.settings.font_choice = fc,
+            HitAction::SetFontSize(sz) => { st.settings.font_size = sz; st.settings.clamp_all(); }
+            HitAction::SetCorner(cr) => { st.settings.corner_radius = cr; st.settings.clamp_all(); }
+            HitAction::ToggleHighContrast => {
+                st.settings.high_contrast = !st.settings.high_contrast;
+                sync_dwm = true;
+            }
+            HitAction::ToggleReducedMotion => {
+                st.settings.reduced_motion = !st.settings.reduced_motion;
+            }
+            HitAction::ToggleBoldFocus => {
+                st.settings.focus_ring_bold = !st.settings.focus_ring_bold;
+            }
+            HitAction::ToggleLargeTargets => {
+                st.settings.large_targets = !st.settings.large_targets;
+            }
+            HitAction::ToggleEnterHint => {
+                st.settings.show_enter_hint = !st.settings.show_enter_hint;
+            }
+            HitAction::SyncWinA11y => {
+                let hc = detect_windows_high_contrast();
+                let rm = detect_windows_reduced_motion();
+                let lt = detect_windows_light_theme();
+                st.settings.high_contrast = hc;
+                st.settings.reduced_motion = rm;
+                st.settings.focus_ring_bold = hc;
+                st.settings.ui_theme = if lt { UiTheme::Light } else { UiTheme::Dark };
+                st.settings.theme_preset = if lt { ThemePreset::Light } else { ThemePreset::DarkCharcoal };
+                st.status_msg = format!(
+                    "Synced: HC {} · Reduced motion {}",
+                    if hc { "ON" } else { "OFF" },
+                    if rm { "ON" } else { "OFF" }
+                );
+                sync_dwm = true;
+            }
+            HitAction::SetEngine(e) => st.settings.engine = e,
+            HitAction::ToggleHotkey => st.settings.hotkey_enabled = !st.settings.hotkey_enabled,
+            HitAction::SetHotkeyPreset(idx) => {
+                st.settings.hotkey_str = match idx {
+                    1 => "Alt+Space".to_string(),
+                    2 => "Alt+`".to_string(),
+                    _ => "Ctrl+Alt+Space".to_string(),
+                };
+                st.settings.hotkey_enabled = true;
+            }
+            HitAction::ToggleCalc => st.settings.calc_enabled = !st.settings.calc_enabled,
+            HitAction::ToggleLaunchLogin => st.settings.launch_at_login = !st.settings.launch_at_login,
+        }
+        if sync_dwm {
+            configure_dwm_settings_theme(st.hwnd, st.settings.is_ui_light());
+        }
+        if need_resize {
+            resize_for_dpi(st);
+        }
+        repaint(st.hwnd);
+    }
+
+    unsafe extern "system" fn starter_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        match msg {
+            WM_ERASEBKGND => 1,
+            WM_NCHITTEST => {
+                let mut pt = POINT {
+                    x: (lparam & 0xFFFF) as i16 as i32,
+                    y: ((lparam >> 16) & 0xFFFF) as i16 as i32,
+                };
+                ScreenToClient(hwnd, &mut pt);
+                let mut drag = false;
+                with_starter(|st| {
+                    let hdr_h = (54.0 * st.eff_dpi).round() as i32;
+                    if pt.y >= 0 && pt.y < hdr_h {
+                        let on_btn = st.hits.iter().any(|h| h.contains(pt.x as f32, pt.y as f32));
+                        if !on_btn {
+                            drag = true;
+                        }
+                    }
+                });
+                if drag { 2 /* HTCAPTION */ } else { HTCLIENT }
+            }
+            WM_SETCURSOR => {
+                let is_hand = with_starter(|st| st.hover.is_some()).unwrap_or(false);
+                if (lparam & 0xFFFF) as isize == HTCLIENT && is_hand {
+                    SetCursor(LoadCursorW(0, IDC_HAND as *const u16));
+                    return 1;
+                }
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+            WM_MOUSEMOVE => {
+                let (mx, my) = get_mouse_lparam(lparam);
+                with_starter(|st| {
+                    if !st.tracking_leave {
+                        let mut tme = TRACKMOUSEEVENT {
+                            cb_size: size_of::<TRACKMOUSEEVENT>() as u32,
+                            dw_flags: TME_LEAVE,
+                            hwnd_track: hwnd,
+                            dw_hover_time: 0,
+                        };
+                        let _ = TrackMouseEvent(&mut tme);
+                        st.tracking_leave = true;
+                    }
+                    let new_hov = st.hits.iter().find(|h| h.contains(mx as f32, my as f32)).map(|h| h.action);
+                    if new_hov != st.hover {
+                        st.hover = new_hov;
+                        repaint(hwnd);
+                    }
+                });
+                0
+            }
+            WM_MOUSELEAVE => {
+                with_starter(|st| {
+                    st.tracking_leave = false;
+                    if st.hover.take().is_some() {
+                        repaint(hwnd);
+                    }
+                });
+                0
+            }
+            WM_LBUTTONUP => {
+                let (mx, my) = get_mouse_lparam(lparam);
+                with_starter(|st| {
+                    if let Some(act) = st.hits.iter().find(|h| h.contains(mx as f32, my as f32)).map(|h| h.action) {
+                        apply_action(st, act);
+                    }
+                });
+                0
+            }
+            WM_KEYDOWN => {
+                match wparam {
+                    VK_ESCAPE => {
+                        with_starter(|st| apply_action(st, HitAction::Skip));
+                    }
+                    VK_RETURN => {
+                        with_starter(|st| apply_action(st, HitAction::Next));
+                    }
+                    _ => {}
+                }
+                0
+            }
+            WM_PAINT => {
+                let mut ps: PAINTSTRUCT = zeroed();
+                let hdc = BeginPaint(hwnd, &mut ps);
+                with_starter(|st| render_starter(st, hdc));
+                EndPaint(hwnd, &ps);
+                0
+            }
+            WM_CLOSE => {
+                with_starter(|st| apply_action(st, HitAction::Close));
+                0
+            }
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+
+    pub fn show(settings: &mut Settings) -> bool {
+        let hinst = unsafe { GetModuleHandleW(null()) };
+        let icon_lg = create_app_hicon(32);
+        let icon_sm = create_app_hicon(16);
+        register_class(hinst, STARTER_CLASS, Some(starter_wndproc), icon_lg, icon_sm);
+
+        let init_win_dpi = dpi_scale(0);
+        let init_eff = compute_eff_dpi(init_win_dpi, settings.ui_scale);
+        let wa = desktop_layer::primary_work_area();
+        let max_w = (wa.right - wa.left - 32).max(520);
+        let max_h = (wa.bottom - wa.top - 32).max(420);
+        let pw = (684.0 * init_eff).round().min(max_w as f32) as i32;
+        let ph = (512.0 * init_eff).round().min(max_h as f32) as i32;
+        let x = wa.left + ((wa.right - wa.left) - pw) / 2;
+        let y = wa.top + ((wa.bottom - wa.top) - ph) / 2;
+
+        let cls = to_wide(STARTER_CLASS);
+        let title = to_wide("Welcome to Searchify");
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_APPWINDOW,
+                cls.as_ptr(),
+                title.as_ptr(),
+                WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX,
+                x, y, pw, ph,
+                0, 0, hinst, null_mut(),
+            )
+        };
+        if hwnd == 0 {
+            unsafe {
+                if icon_sm != 0 { DestroyIcon(icon_sm); }
+                if icon_lg != 0 { DestroyIcon(icon_lg); }
+            }
+            return false;
+        }
+        let real_win_dpi = dpi_scale(hwnd);
+        let real_eff = compute_eff_dpi(real_win_dpi, settings.ui_scale);
+        configure_dwm_settings_theme(hwnd, settings.is_ui_light());
+        if (real_eff - init_eff).abs() > 0.02 {
+            let rw = (684.0 * real_eff).round().min(max_w as f32) as i32;
+            let rh = (512.0 * real_eff).round().min(max_h as f32) as i32;
+            let rx = wa.left + ((wa.right - wa.left) - rw) / 2;
+            let ry = wa.top + ((wa.bottom - wa.top) - rh) / 2;
+            unsafe {
+                let _ = SetWindowPos(hwnd, 0, rx, ry, rw, rh, SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
+        unsafe {
+            SendMessageW(hwnd, WM_SETICON, ICON_BIG, icon_lg);
+            SendMessageW(hwnd, WM_SETICON, ICON_SMALL, icon_sm);
+        }
+
+        let state = StarterState {
+            settings: settings.clone(),
+            original_login: settings.launch_at_login,
+            step: Step::Theme,
+            hwnd,
+            canvas: Canvas::empty(),
+            fonts: StarterFonts::create(real_eff),
+            win_dpi: real_win_dpi,
+            eff_dpi: real_eff,
+            hits: Vec::with_capacity(24),
+            hover: None,
+            tracking_leave: false,
+            status_msg: String::new(),
+            applied: false,
+        };
+        STARTER_STATE.with(|c| {
+            *c.borrow_mut() = Some(state);
+        });
+
+        unsafe {
+            ShowWindow(hwnd, SW_SHOWNORMAL);
+            SetForegroundWindow(hwnd);
+            SetFocus(hwnd);
+            let mut msg: MSG = zeroed();
+            while GetMessageW(&mut msg, 0, 0, 0) > 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+
+        let out = STARTER_STATE.with(|c| {
+            if let Some(mut st) = c.borrow_mut().take() {
+                st.canvas.destroy();
+                st.fonts.destroy();
+                unsafe { DestroyWindow(st.hwnd); }
+                if st.applied {
+                    let login_changed = st.settings.launch_at_login != st.original_login;
+                    *settings = st.settings;
+                    if login_changed {
+                        let _ = win_startup::apply(
+                            settings.launch_at_login,
+                            settings.fast_startup,
+                            settings.admin_startup_priority,
+                        );
+                    }
+                    save_settings(settings);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        });
+        unsafe {
+            if icon_sm != 0 { DestroyIcon(icon_sm); }
+            if icon_lg != 0 { DestroyIcon(icon_lg); }
+        }
+        out
     }
 }
 
@@ -4717,7 +7018,8 @@ mod updater {
             return Err("Downloaded update binary is missing.".to_string());
         }
         let mut cmd = Command::new(tmp_path);
-        cmd.stdin(Stdio::null())
+        cmd.arg("--apply-update")
+            .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         #[cfg(windows)]
@@ -5749,12 +8051,12 @@ fn configure_rounded_menu(hwnd: HWND) {
     }
 }
 
-fn configure_dwm_settings_dark(hwnd: HWND) {
+fn configure_dwm_settings_theme(hwnd: HWND, is_light: bool) {
     if hwnd == 0 {
         return;
     }
     unsafe {
-        let dark: i32 = 1;
+        let dark: i32 = if is_light { 0 } else { 1 };
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_USE_IMMERSIVE_DARK_MODE,
@@ -5768,7 +8070,7 @@ fn configure_dwm_settings_dark(hwnd: HWND) {
             &round as *const i32 as *const c_void,
             4,
         );
-        let border: u32 = 0x003C_3838;
+        let border: u32 = if is_light { 0x00DE_D8D4 } else { 0x003C_3838 };
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_BORDER_COLOR,
@@ -5783,6 +8085,10 @@ fn configure_dwm_settings_dark(hwnd: HWND) {
         };
         let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
     }
+}
+
+fn configure_dwm_settings_dark(hwnd: HWND) {
+    configure_dwm_settings_theme(hwnd, false);
 }
 
 // ---- Native Windows GPU Compositor Blur (Dedicated Non-Layered Rounded Backdrop HWND) ----
@@ -6257,6 +8563,8 @@ enum HitKind {
     Slider(SliderId),
     Button(BtnId),
     SelectHotkeyPreset(usize),
+    SelectUiTheme(UiTheme),
+    SetUiScale(f32),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -6297,6 +8605,10 @@ enum ToggleId {
     BlurEnabled,
     HotkeyEnabled,
     CalcEnabled,
+    HighContrast,
+    ReducedMotion,
+    BoldFocusRing,
+    LargeTargets,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -6347,6 +8659,7 @@ enum BtnId {
     CopyDiagnostics,
     CaptureHotkey,
     ResetHotkey,
+    OpenStarterMenu,
 }
 
 #[derive(Clone, Copy)]
@@ -6709,8 +9022,10 @@ impl App {
     }
 
     fn widget_pill_size_px(&self) -> (i32, i32) {
-        let w = (self.settings.width * self.widget_dpi).round() as i32;
-        let h = (self.settings.height * self.widget_dpi).round() as i32;
+        let s = self.widget_dpi * self.settings.ui_scale.clamp(0.85, 1.75);
+        let extra_h = if self.settings.large_targets { 10.0 } else { 0.0 };
+        let w = (self.settings.width * s).round() as i32;
+        let h = ((self.settings.height + extra_h) * s).round() as i32;
         (w.max(160), h.max(28))
     }
 
@@ -7300,21 +9615,22 @@ impl App {
 
         let (bg_col, text_col, hint_col, border_col) = self.settings.colors();
         let accent = self.settings.accent_color;
-        let hover_t = if self.settings.animations_enabled {
+        let eff_anim = self.settings.effective_animations();
+        let hover_t = if eff_anim {
             self.s_hover.value.clamp(0.0, 1.0)
         } else if self.widget_hovered {
             1.0
         } else {
             0.0
         };
-        let focus_t = if self.settings.animations_enabled {
+        let focus_t = if eff_anim {
             self.s_focus.value.clamp(0.0, 1.0)
         } else if self.widget_focused {
             1.0
         } else {
             0.0
         };
-        let bounce_y = if self.settings.animations_enabled && self.settings.submit_bounce {
+        let bounce_y = if eff_anim && self.settings.submit_bounce {
             self.s_bounce.value * 4.5 * dpi
         } else {
             0.0
@@ -7332,14 +9648,18 @@ impl App {
             self.settings.idle_opacity_mult
         };
         let eff_idle = idle_mult + (1.0 - idle_mult) * hover_t.max(focus_t);
-        let base_op = (self.settings.opacity as f32 / 255.0) * eff_idle;
+        let base_op = if self.settings.high_contrast {
+            1.0
+        } else {
+            (self.settings.opacity as f32 / 255.0) * eff_idle
+        };
 
-        // Soft outer glow on hover/focus (zero shaders, pure SDF)
+        // Soft outer glow on hover/focus (skipped under reduced motion)
         let mut glow_a = 0.0f32;
-        if self.settings.hover_glow && hover_t > 0.01 {
+        if eff_anim && self.settings.hover_glow && hover_t > 0.01 {
             glow_a = glow_a.max(hover_t * 0.14);
         }
-        if self.settings.focus_glow && focus_t > 0.01 {
+        if eff_anim && self.settings.focus_glow && focus_t > 0.01 {
             glow_a = glow_a.max(focus_t * 0.28);
         }
         if glow_a > 0.005 {
@@ -7348,7 +9668,7 @@ impl App {
 
         // Main pill body: Classic keeps zero top white line; Liquid Glass renders layered optical glass
         let eff_blur = self.settings.effective_blur();
-        if self.settings.appearance_style == AppearanceStyle::LiquidGlass {
+        if self.settings.appearance_style == AppearanceStyle::LiquidGlass && !self.settings.high_contrast {
             self.widget_canvas.fill_liquid_glass_panel(
                 px,
                 py,
@@ -7364,8 +9684,12 @@ impl App {
                 accent,
             );
             if self.settings.show_border && focus_t > 0.01 {
-                let bw = (self.settings.border_width * dpi * 0.7).max(0.75);
-                self.widget_canvas.stroke_round_rect(px, py, fw, fh, r, bw, accent, (focus_t * 0.45 * eff_idle).min(0.6));
+                let bw = if self.settings.focus_ring_bold {
+                    (2.6 * dpi).max(2.0)
+                } else {
+                    (self.settings.border_width * dpi * 0.7).max(0.75)
+                };
+                self.widget_canvas.stroke_round_rect(px, py, fw, fh, r, bw, accent, if self.settings.focus_ring_bold { 1.0 } else { (focus_t * 0.45 * eff_idle).min(0.6) });
             }
         } else {
             let classic_op = if eff_blur {
@@ -7374,21 +9698,37 @@ impl App {
                 base_op
             };
             self.widget_canvas.fill_round_rect(px, py, fw, fh, r, bg_col, classic_op);
-            if self.settings.show_border {
-                let bw = (self.settings.border_width * dpi).max(0.75);
+            if self.settings.show_border || self.settings.high_contrast || (self.settings.focus_ring_bold && focus_t > 0.01) {
+                let base_bw = if self.settings.high_contrast {
+                    self.settings.border_width.max(2.0)
+                } else {
+                    self.settings.border_width
+                };
+                let bw = if self.settings.focus_ring_bold && focus_t > 0.01 {
+                    (base_bw.max(2.6) * dpi).max(2.0)
+                } else {
+                    (base_bw * dpi).max(0.75)
+                };
                 let bcol = if focus_t > 0.01 {
-                    lerp_rgb(border_col, accent, focus_t * 0.72)
+                    if self.settings.focus_ring_bold {
+                        accent
+                    } else {
+                        lerp_rgb(border_col, accent, focus_t * 0.72)
+                    }
                 } else if hover_t > 0.01 {
                     lerp_rgb(border_col, accent, hover_t * 0.30)
+                } else if self.settings.high_contrast {
+                    text_col
                 } else {
                     border_col
                 };
-                self.widget_canvas.stroke_round_rect(px, py, fw, fh, r, bw, bcol, (base_op + 0.12).min(1.0));
+                self.widget_canvas.stroke_round_rect(px, py, fw, fh, r, bw, bcol, if self.settings.high_contrast { 1.0 } else { (base_op + 0.12).min(1.0) });
             }
         }
 
         // Layout inside pill
-        let pad_x = (self.settings.padding_x * dpi).round();
+        let pad_extra = if self.settings.large_targets { 6.0 } else { 0.0 };
+        let pad_x = ((self.settings.padding_x + pad_extra) * dpi).round();
         let cy = py + fh * 0.5;
         let icon_sz = (fh * 0.38).clamp(13.0 * dpi, 22.0 * dpi);
         let icon_base_col = if self.settings.tint_icons_accent {
@@ -8197,8 +10537,8 @@ impl App {
         }
         let dpi = dpi_scale(self.widget_hwnd);
         self.menu_dpi = dpi;
-        let w = (206.0 * dpi).round() as i32;
-        let h = (152.0 * dpi).round() as i32;
+        let w = (214.0 * dpi).round() as i32;
+        let h = (186.0 * dpi).round() as i32;
         let (x, y) = clamp_to_virtual_screen(pt.x - w / 2, pt.y - h - (8.0 * dpi) as i32, w, h);
 
         if self.menu_hwnd == 0 {
@@ -8254,17 +10594,18 @@ impl App {
             return;
         }
         let dpi = self.menu_dpi;
-        let w = (206.0 * dpi).round() as i32;
-        let h = (152.0 * dpi).round() as i32;
+        let w = (214.0 * dpi).round() as i32;
+        let h = (186.0 * dpi).round() as i32;
         let mr = (10.0 * dpi).round();
         if !self.menu_canvas.ensure(w, h) {
             return;
         }
         self.menu_canvas.clear_transparent();
 
+        let pal = self.settings.ui_palette();
         let (bg_col, _, _, border_col) = self.settings.colors();
-        let is_glass = self.settings.appearance_style == AppearanceStyle::LiquidGlass;
-        let m_bg = if is_glass { bg_col } else { MENU_BG };
+        let is_glass = self.settings.appearance_style == AppearanceStyle::LiquidGlass && !self.settings.high_contrast;
+        let m_bg = if is_glass { bg_col } else { pal.menu_bg };
         let eff_blur = self.settings.effective_blur();
         if is_glass {
             self.menu_canvas.fill_liquid_glass_panel(
@@ -8300,12 +10641,16 @@ impl App {
             );
         }
 
-        let is_light = is_glass && ((0.2126 * rr(m_bg) as f32 + 0.7152 * gg(m_bg) as f32 + 0.0722 * bb(m_bg) as f32) / 255.0) > 0.55;
-        let hdr_col = if is_light { rgb(64, 64, 72) } else { TEXT_MUTED };
-        let ver_col = if is_light { rgb(110, 110, 120) } else { rgb(124, 124, 132) };
-        let txt_col = if is_light { rgb(24, 24, 28) } else { TEXT_PRIMARY };
-        let div_col = if is_light { rgb(0, 0, 0) } else { DIVIDER_COL };
-        let div_op = if is_light { 0.12 } else if is_glass { 0.45 } else { 1.0 };
+        let is_light = if is_glass {
+            ((0.2126 * rr(m_bg) as f32 + 0.7152 * gg(m_bg) as f32 + 0.0722 * bb(m_bg) as f32) / 255.0) > 0.55
+        } else {
+            pal.is_light
+        };
+        let hdr_col = if is_light { rgb(64, 64, 72) } else { pal.text_muted };
+        let ver_col = if is_light { rgb(110, 110, 120) } else { pal.text_muted };
+        let txt_col = if is_light { rgb(24, 24, 28) } else { pal.text_primary };
+        let div_col = if is_light { pal.divider } else { pal.divider };
+        let div_op = if is_glass && is_light { 0.16 } else if is_glass { 0.45 } else { 1.0 };
 
         // Header: Searchify   v1.4
         let pad = (14.0 * dpi).round() as i32;
@@ -8335,12 +10680,12 @@ impl App {
         );
         self.menu_canvas.fill_rect(10.0 * dpi, 34.0 * dpi, w as f32 - 20.0 * dpi, 1.0, div_col, div_op);
 
-        // Row positions: 0=Lock Position, 1=Settings (directly above Quit), divider, 2=Quit
-        let row_y = [40.0 * dpi, 74.0 * dpi, 114.0 * dpi];
+        // Row positions: 0=Lock Position, 1=Starter Setup, 2=Settings, divider, 3=Quit
+        let row_y = [40.0 * dpi, 74.0 * dpi, 108.0 * dpi, 148.0 * dpi];
         let row_h = 31.0 * dpi;
 
         let lock_lbl = if self.settings.locked { "Unlock Position" } else { "Lock Position" };
-        let items = [lock_lbl, "Settings", "Quit"];
+        let items = [lock_lbl, "Starter Setup…", "Settings", "Quit"];
 
         for (i, label) in items.iter().enumerate() {
             let y = row_y[i];
@@ -8368,7 +10713,8 @@ impl App {
             let cy = y + row_h * 0.5;
             match i {
                 0 => self.menu_canvas.icon_lock(cx, cy, 14.5 * dpi, self.settings.locked, ic_col, 1.0),
-                1 => self.menu_canvas.icon_gear(cx, cy, 14.5 * dpi, ic_col, 1.0),
+                1 => self.menu_canvas.icon_tab(SettingsTab::Appearance, cx, cy, 14.5 * dpi, ic_col, 1.0),
+                2 => self.menu_canvas.icon_gear(cx, cy, 14.5 * dpi, ic_col, 1.0),
                 _ => self.menu_canvas.icon_power(cx, cy, 14.5 * dpi, ic_col, 1.0),
             }
             self.menu_canvas.draw_text_alpha(
@@ -8387,8 +10733,8 @@ impl App {
                 let dot_col = if hov { rgb(255, 255, 255) } else { self.settings.accent_color };
                 self.menu_canvas.fill_circle(w as f32 - 18.0 * dpi, cy, 3.2 * dpi, dot_col, 1.0);
             }
-            if i == 1 {
-                self.menu_canvas.fill_rect(10.0 * dpi, 109.0 * dpi, w as f32 - 20.0 * dpi, 1.0, div_col, div_op);
+            if i == 2 {
+                self.menu_canvas.fill_rect(10.0 * dpi, 143.0 * dpi, w as f32 - 20.0 * dpi, 1.0, div_col, div_op);
             }
         }
 
@@ -8441,8 +10787,10 @@ impl App {
             0
         } else if fy >= 74.0 * dpi && fy <= 105.0 * dpi {
             1
-        } else if fy >= 114.0 * dpi && fy <= 145.0 * dpi {
+        } else if fy >= 108.0 * dpi && fy <= 139.0 * dpi {
             2
+        } else if fy >= 148.0 * dpi && fy <= 179.0 * dpi {
+            3
         } else {
             -1
         }
@@ -8503,9 +10851,12 @@ unsafe extern "system" fn menu_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                     });
                 }
                 1 => {
-                    with_app(|app| app.open_settings());
+                    with_app(|app| app.open_starter_menu());
                 }
                 2 => {
+                    with_app(|app| app.open_settings());
+                }
+                3 => {
                     with_app(|app| {
                         app.save_widget_position_now();
                         app.remove_desktop_fg_hook();
@@ -9218,6 +11569,10 @@ fn main() {
     let hinst = unsafe { GetModuleHandleW(null()) };
     let mut app = App::new(hinst);
     app.is_portable = is_portable;
+    let force_starter = args.iter().any(|a| a == "--starter" || a == "--welcome");
+    if force_starter || (updated_to.is_none() && !app.settings.starter_completed) {
+        let _ = starter_ui::show(&mut app.settings);
+    }
     let icon_lg = app.app_icon_lg;
     let icon_sm = app.app_icon_sm;
 
@@ -9501,6 +11856,30 @@ fn slider_readout(s: &Settings, id: SliderId) -> String {
 }
 
 impl App {
+    fn sync_settings_theme_brush(&mut self) {
+        let pal = self.settings.ui_palette();
+        if self.settings_edit_brush != 0 {
+            unsafe {
+                DeleteObject(self.settings_edit_brush);
+            }
+        }
+        self.settings_edit_brush = unsafe { CreateSolidBrush(to_colorref(pal.input_bg)) };
+        if self.settings_hwnd != 0 {
+            configure_dwm_settings_theme(self.settings_hwnd, pal.is_light);
+        }
+    }
+
+    fn open_starter_menu(&mut self) {
+        if starter_ui::show(&mut self.settings) {
+            self.hotkey_capturing = false;
+            self.init_hotkey_window();
+            self.update_calc_if_changed();
+            self.sync_settings_theme_brush();
+            self.apply_widget_config_change(true);
+            self.repaint_settings_if_open();
+        }
+    }
+
     fn open_settings(&mut self) {
         if self.settings_hwnd != 0 && unsafe { win32_ext::IsWindow(self.settings_hwnd) } != 0 {
             unsafe {
@@ -9544,7 +11923,8 @@ impl App {
         }
         self.settings_hwnd = hwnd;
         self.settings_dpi = dpi_scale(hwnd);
-        configure_dwm_settings_dark(hwnd);
+        let pal = self.settings.ui_palette();
+        configure_dwm_settings_theme(hwnd, pal.is_light);
         unsafe {
             let _ = SetWindowPos(
                 hwnd,
@@ -9559,9 +11939,7 @@ impl App {
             SendMessageW(hwnd, WM_SETICON, ICON_SMALL, self.app_icon_sm);
         }
         self.settings_fonts.ensure(self.settings_dpi, self.settings.font_size);
-        if self.settings_edit_brush == 0 {
-            self.settings_edit_brush = unsafe { CreateSolidBrush(to_colorref(INPUT_BG)) };
-        }
+        self.sync_settings_theme_brush();
         self.settings_scroll = 0.0;
         self.settings_hover = None;
         self.settings_reset_confirm = false;
@@ -9864,6 +12242,20 @@ impl App {
                         self.settings.calc_enabled = !self.settings.calc_enabled;
                         self.update_calc_if_changed();
                     }
+                    ToggleId::HighContrast => {
+                        self.settings.high_contrast = !self.settings.high_contrast;
+                        self.sync_settings_theme_brush();
+                    }
+                    ToggleId::ReducedMotion => {
+                        self.settings.reduced_motion = !self.settings.reduced_motion;
+                    }
+                    ToggleId::BoldFocusRing => {
+                        self.settings.focus_ring_bold = !self.settings.focus_ring_bold;
+                    }
+                    ToggleId::LargeTargets => {
+                        self.settings.large_targets = !self.settings.large_targets;
+                        re_layer = true;
+                    }
                 }
                 if apply_startup {
                     let (ok, msg) = win_startup::apply(
@@ -9891,6 +12283,18 @@ impl App {
                         self.register_hotkey_combo(combo, true);
                     }
                 }
+                self.repaint_settings_if_open();
+            }
+            HitKind::SelectUiTheme(th) => {
+                self.settings.ui_theme = th;
+                save_settings(&self.settings);
+                self.sync_settings_theme_brush();
+                self.repaint_settings_if_open();
+            }
+            HitKind::SetUiScale(sc) => {
+                self.settings.ui_scale = sc.clamp(0.85, 1.75);
+                save_settings(&self.settings);
+                self.apply_widget_config_change(true);
                 self.repaint_settings_if_open();
             }
             HitKind::SelectTheme(t) => {
@@ -10035,6 +12439,9 @@ impl App {
                     self.register_hotkey_combo(hotkey::HotkeyCombo::default(), true);
                     self.repaint_settings_if_open();
                 }
+                BtnId::OpenStarterMenu => {
+                    self.open_starter_menu();
+                }
                 BtnId::ApplyUpdateNow => {
                     if let Some((_v, tmp)) = self.updater.take_ready() {
                         match updater::launch_native_update(&tmp, self.is_portable) {
@@ -10171,6 +12578,30 @@ impl App {
         let mut label_edit_rect: Option<(i32, i32, i32, i32)> = None;
         let mut url_edit_rect: Option<(i32, i32, i32, i32)> = None;
 
+        let pal = self.settings.ui_palette();
+        #[allow(non_snake_case)]
+        let SIDEBAR_BG = pal.sidebar_bg;
+        #[allow(non_snake_case)]
+        let CONTENT_BG = pal.content_bg;
+        #[allow(non_snake_case)]
+        let CARD_BG = pal.card_bg;
+        #[allow(non_snake_case)]
+        let CARD_BORDER = pal.card_border;
+        #[allow(non_snake_case)]
+        let DIVIDER_COL = pal.divider;
+        #[allow(non_snake_case)]
+        let INPUT_BG = pal.input_bg;
+        #[allow(non_snake_case)]
+        let INPUT_BORDER = pal.input_border;
+        #[allow(non_snake_case)]
+        let BTN_SEC_BG = pal.btn_sec_bg;
+        #[allow(non_snake_case)]
+        let BTN_SEC_HOVER = pal.btn_sec_hover;
+        #[allow(non_snake_case)]
+        let TEXT_PRIMARY = pal.text_primary;
+        #[allow(non_snake_case)]
+        let TEXT_MUTED = pal.text_muted;
+
         // Background fills
         self.settings_canvas.fill_opaque(CONTENT_BG);
         if sb_w > 0 {
@@ -10214,7 +12645,7 @@ impl App {
                 if active {
                     self.settings_canvas.fill_round_rect(tx, ty, tw, tab_h, s(7.0), ACCENT_BLUE, 1.0);
                 } else if hov {
-                    self.settings_canvas.fill_round_rect(tx, ty, tw, tab_h, s(7.0), rgb(44, 44, 48), 1.0);
+                    self.settings_canvas.fill_round_rect(tx, ty, tw, tab_h, s(7.0), pal.row_hover, 1.0);
                 }
                 let badge_sz = s(22.0);
                 let bx = if is_rail { (sb_w as f32 - badge_sz) * 0.5 } else { tx + s(8.0) };
@@ -10512,7 +12943,7 @@ impl App {
                             TEXT_PRIMARY,
                             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
                         );
-                        self.settings_canvas.fill_round_rect(tr_x, tr_y - s(2.5), tr_w, s(5.0), s(2.5), rgb(64, 64, 68), 1.0);
+                        self.settings_canvas.fill_round_rect(tr_x, tr_y - s(2.5), tr_w, s(5.0), s(2.5), pal.slider_track, 1.0);
                         if t > 0.005 {
                             self.settings_canvas.fill_round_rect(tr_x, tr_y - s(2.5), tr_w * t, s(5.0), s(2.5), accent, 1.0);
                         }
@@ -10560,6 +12991,41 @@ impl App {
 
             match self.settings_tab {
                 SettingsTab::General => {
+                    section_hdr!("Starter Setup, Theme & Accessibility");
+                    let cy = card_bg!(row_h * 7.0);
+                    if in_view(cy, row_h) {
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (cy + s(5.0)) as i32, (max_cw - s(160.0)) as i32, s(20.0) as i32, "Interactive Starter Setup", self.settings_fonts.body_bold, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (cy + s(23.0)) as i32, (max_cw - s(160.0)) as i32, s(16.0) as i32, "Re-open the guided Dark/Light, HiDPI & Accessibility wizard", self.settings_fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                        chip_btn!(cx0 + max_cw - s(148.0), cy + s(9.0), s(134.0), s(26.0), "Open Starter Setup", true, HitKind::Button(BtnId::OpenStarterMenu));
+                        self.settings_canvas.fill_rect(cx0 + s(14.0), cy + row_h - 1.0, max_cw - s(28.0), 1.0, DIVIDER_COL, 1.0);
+                    }
+                    let ry_th = cy + row_h;
+                    if in_view(ry_th, row_h) {
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, ry_th as i32, s(120.0) as i32, row_h as i32, "App theme", self.settings_fonts.body, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        let tw_c = s(68.0);
+                        let t_start = cx0 + max_cw - s(14.0) - (tw_c * 3.0 + s(6.0) * 2.0);
+                        for (i, th) in UiTheme::ALL.iter().enumerate() {
+                            chip_btn!(t_start + (tw_c + s(6.0)) * i as f32, ry_th + s(9.0), tw_c, s(26.0), th.label(), self.settings.ui_theme == *th, HitKind::SelectUiTheme(*th));
+                        }
+                        self.settings_canvas.fill_rect(cx0 + s(14.0), ry_th + row_h - 1.0, max_cw - s(28.0), 1.0, DIVIDER_COL, 1.0);
+                    }
+                    let ry_sc = cy + row_h * 2.0;
+                    if in_view(ry_sc, row_h) {
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, ry_sc as i32, s(130.0) as i32, row_h as i32, "HiDPI UI scale", self.settings_fonts.body, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        let scales = [(0.85f32, "85%"), (1.0, "100%"), (1.25, "125%"), (1.5, "150%"), (1.75, "175%")];
+                        let sw_c = s(48.0);
+                        let s_start = cx0 + max_cw - s(14.0) - (sw_c * 5.0 + s(5.0) * 4.0);
+                        for (i, (val, lbl)) in scales.iter().enumerate() {
+                            chip_btn!(s_start + (sw_c + s(5.0)) * i as f32, ry_sc + s(9.0), sw_c, s(26.0), lbl, (self.settings.ui_scale - *val).abs() < 0.04, HitKind::SetUiScale(*val));
+                        }
+                        self.settings_canvas.fill_rect(cx0 + s(14.0), ry_sc + row_h - 1.0, max_cw - s(28.0), 1.0, DIVIDER_COL, 1.0);
+                    }
+                    toggle_row!(cy + row_h * 3.0, "High contrast mode", "Stronger borders, solid backgrounds, and sharper text", self.settings.high_contrast, ToggleId::HighContrast, true);
+                    toggle_row!(cy + row_h * 4.0, "Reduced motion", "Disable glows, bounces, icon motion, and typing animations", self.settings.reduced_motion, ToggleId::ReducedMotion, true);
+                    toggle_row!(cy + row_h * 5.0, "Bold keyboard focus ring", "Thicker accent outline when the search pill is focused", self.settings.focus_ring_bold, ToggleId::BoldFocusRing, true);
+                    toggle_row!(cy + row_h * 6.0, "Larger click targets", "Extra pill height and padding for mouse or touch input", self.settings.large_targets, ToggleId::LargeTargets, false);
+                    y += row_h * 7.0 + s(18.0);
+
                     section_hdr!("Behavior");
                     let cy = card_bg!(row_h * 3.0);
                     toggle_row!(cy, "Clear search after submitting", "Empties the box once your browser opens", self.settings.clear_after_search, ToggleId::ClearAfterSearch, true);
@@ -11592,10 +14058,17 @@ unsafe extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM,
         }
         WM_CTLCOLOREDIT => {
             let hdc = wparam as HDC;
-            SetTextColor(hdc, to_colorref(TEXT_PRIMARY));
-            SetBkColor(hdc, to_colorref(INPUT_BG));
+            let mut fg = TEXT_PRIMARY;
+            let mut bg = INPUT_BG;
             let mut br: HBRUSH = 0;
-            with_app(|app| br = app.settings_edit_brush);
+            with_app(|app| {
+                let pal = app.settings.ui_palette();
+                fg = pal.text_primary;
+                bg = pal.input_bg;
+                br = app.settings_edit_brush;
+            });
+            SetTextColor(hdc, to_colorref(fg));
+            SetBkColor(hdc, to_colorref(bg));
             br
         }
         WM_COMMAND => {
