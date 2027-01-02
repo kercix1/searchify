@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 
-echo === Searchify v1.3 Release Builder ===
+echo === Searchify v1.4 Release Builder ===
 where cargo >nul 2>&1
 if errorlevel 1 (
   echo [ERROR] Rust / cargo not found in PATH. Install from https://rustup.rs/

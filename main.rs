@@ -8307,7 +8307,7 @@ impl App {
         let div_col = if is_light { rgb(0, 0, 0) } else { DIVIDER_COL };
         let div_op = if is_light { 0.12 } else if is_glass { 0.45 } else { 1.0 };
 
-        // Header: Searchify   v1.3
+        // Header: Searchify   v1.4
         let pad = (14.0 * dpi).round() as i32;
         self.menu_canvas.draw_text_alpha(
             pad,
@@ -9398,7 +9398,7 @@ const SEARCH_INDEX: &[(&str, &str, SettingsTab)] = &[
     ("Reset position", "Move widget back to default top-center", SettingsTab::Advanced),
     ("Reset defaults", "Restore visual & behavior defaults (keeps startup & updates)", SettingsTab::Advanced),
     ("Diagnostics & Bug Report", "Copy OS/DWM/HWND snapshot and save searchify_diag.txt", SettingsTab::Advanced),
-    ("About Searchify", "Version v1.3 zero-dependency Win32 build", SettingsTab::Advanced),
+    ("About Searchify", "Version v1.4 zero-dependency Win32 build", SettingsTab::Advanced),
 ];
 
 const ACCENT_SWATCHES: &[u32] = &[
@@ -11458,7 +11458,7 @@ impl App {
             rx -= icon_sz + 8.0 * dpi;
         }
         let sample = if animated && self.settings_preview_typing_t > 0.05 {
-            "searchify v1.3"
+            concat!("searchify v", env!("CARGO_PKG_VERSION"))
         } else {
             self.settings.active_placeholder()
         };
@@ -12576,7 +12576,7 @@ mod search_results {
         let Some(api) = load_winhttp() else {
             return Vec::new();
         };
-        let ua = to_wide("Searchify/1.3");
+        let ua = to_wide(concat!("Searchify/", env!("CARGO_PKG_VERSION")));
         let host = to_wide("duckduckgo.com");
         let verb = to_wide("GET");
         let path = to_wide(&format!("/ac/?q={}", url_encode(query)));
