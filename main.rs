@@ -30,6 +30,7 @@ const WIDGET_CLASS: &str = "SearchifyWidgetClass";
 const SETTINGS_CLASS: &str = "SearchifySettingsClass";
 const MENU_CLASS: &str = "SearchifyMenuClass";
 const BLUR_CLASS: &str = "SearchifyBlurClass";
+const HOTKEY_CLASS: &str = "SearchifyHotkeyClass";
 const SETTINGS_TITLE: &str = "Searchify Settings";
 const STARTUP_TASK_NAME: &str = "Searchify";
 const STARTUP_REG_VALUE: &str = "Searchify";
@@ -41,15 +42,19 @@ const WM_APP_UPDATE: u32 = 0x8002;
 const WM_APP_FOCUS_SEARCH: u32 = 0x8003;
 const WM_APP_SEARCH_RESULTS: u32 = 0x8004;
 
+// Hotkey ID
+const HOTKEY_SUMMON_ID: i32 = 1;
+
 // Timers
 const TIMER_ANIM: usize = 1;
 const TIMER_SLEEP: usize = 2;
 const TIMER_SAVE_POS: usize = 3;
-const TIMER_WIND_CHECK: usize = 4;
 const TIMER_PREVIEW_ANIM: usize = 5;
 const TIMER_SEARCH_DEBOUNCE: usize = 6;
 const TIMER_CONFIG_WATCH: usize = 7;
 const TIMER_UPDATE_OK: usize = 8;
+const TIMER_OVERLAY_STABLE: usize = 9;
+const TIMER_CALC_COPIED: usize = 10;
 
 // Dark settings palette (exact preserved theme)
 const SIDEBAR_BG: u32 = rgb(25, 25, 25);
@@ -297,6 +302,7 @@ mod win32 {
     pub const HWND_BOTTOM: HWND = 1;
     pub const HWND_TOPMOST: HWND = -1;
     pub const HWND_NOTOPMOST: HWND = -2;
+    pub const HWND_MESSAGE: HWND = -3;
     pub const SWP_NOSIZE: u32 = 0x0001;
     pub const SWP_NOMOVE: u32 = 0x0002;
     pub const SWP_NOZORDER: u32 = 0x0004;
@@ -320,8 +326,15 @@ mod win32 {
     pub const WM_NCHITTEST: u32 = 0x0084;
     pub const WM_NCPAINT: u32 = 0x0085;
     pub const WM_NCACTIVATE: u32 = 0x0086;
+    pub const WM_ACTIVATEAPP: u32 = 0x001C;
+    pub const WM_MOUSEACTIVATE: u32 = 0x0021;
+    pub const MA_ACTIVATE: isize = 1;
+    pub const MA_NOACTIVATE: isize = 3;
     pub const WM_KEYDOWN: u32 = 0x0100;
+    pub const WM_KEYUP: u32 = 0x0101;
     pub const WM_CHAR: u32 = 0x0102;
+    pub const WM_SYSKEYDOWN: u32 = 0x0104;
+    pub const WM_SYSKEYUP: u32 = 0x0105;
     pub const WM_COMMAND: u32 = 0x0111;
     pub const WM_TIMER: u32 = 0x0113;
     pub const WM_CTLCOLOREDIT: u32 = 0x0133;
@@ -333,9 +346,40 @@ mod win32 {
     pub const WM_MOUSEWHEEL: u32 = 0x020A;
     pub const WM_MOUSELEAVE: u32 = 0x02A3;
     pub const WM_DPICHANGED: u32 = 0x02E0;
+    pub const WM_HOTKEY: u32 = 0x0312;
     pub const WM_GETTEXTLENGTH: u32 = 0x000E;
     pub const WM_GETTEXT: u32 = 0x000D;
     pub const WM_SETTEXT: u32 = 0x000C;
+
+    pub const MOD_ALT: u32 = 0x0001;
+    pub const MOD_CONTROL: u32 = 0x0002;
+    pub const MOD_SHIFT: u32 = 0x0004;
+    pub const MOD_WIN: u32 = 0x0008;
+    pub const MOD_NOREPEAT: u32 = 0x4000;
+
+    pub const EVENT_SYSTEM_FOREGROUND: u32 = 0x0003;
+    pub const EVENT_OBJECT_DESTROY: u32 = 0x8001;
+    pub const EVENT_OBJECT_SHOW: u32 = 0x8002;
+    pub const EVENT_OBJECT_HIDE: u32 = 0x8003;
+    pub const EVENT_OBJECT_LOCATIONCHANGE: u32 = 0x800B;
+    pub const WINEVENT_OUTOFCONTEXT: u32 = 0x0000;
+    pub const WINEVENT_SKIPOWNPROCESS: u32 = 0x0002;
+    pub const OBJID_WINDOW: i32 = 0;
+    pub const CHILDID_SELF: i32 = 0;
+    pub const MONITOR_DEFAULTTONEAREST: u32 = 2;
+    pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+
+    pub type WINEVENTPROC = Option<
+        unsafe extern "system" fn(
+            h_win_event_hook: isize,
+            event: u32,
+            hwnd: HWND,
+            id_object: i32,
+            id_child: i32,
+            dw_event_thread: u32,
+            dwms_event_time: u32,
+        ),
+    >;
 
     pub const EN_CHANGE: u32 = 0x0300;
     pub const EM_SETMARGINS: u32 = 0x00D3;
@@ -352,10 +396,14 @@ mod win32 {
     pub const HTBOTTOMRIGHT: isize = 17;
 
     pub const VK_BACK: usize = 0x08;
+    pub const VK_TAB: usize = 0x09;
     pub const VK_RETURN: usize = 0x0D;
     pub const VK_SHIFT: i32 = 0x10;
     pub const VK_CONTROL: i32 = 0x11;
+    pub const VK_MENU: i32 = 0x12;
+    pub const VK_CAPITAL: u32 = 0x14;
     pub const VK_ESCAPE: usize = 0x1B;
+    pub const VK_SPACE: u32 = 0x20;
     pub const VK_END: usize = 0x23;
     pub const VK_HOME: usize = 0x24;
     pub const VK_LEFT: usize = 0x25;
@@ -363,6 +411,9 @@ mod win32 {
     pub const VK_RIGHT: usize = 0x27;
     pub const VK_DOWN: usize = 0x28;
     pub const VK_DELETE: usize = 0x2E;
+    pub const VK_LWIN: i32 = 0x5B;
+    pub const VK_RWIN: i32 = 0x5C;
+    pub const VK_OEM_3: u32 = 0xC0;
 
     pub const IDC_ARROW: usize = 32512;
     pub const IDC_IBEAM: usize = 32513;
@@ -402,7 +453,11 @@ mod win32 {
     pub const NIF_MESSAGE: u32 = 0x01;
     pub const NIF_ICON: u32 = 0x02;
     pub const NIF_TIP: u32 = 0x04;
+    pub const NIF_INFO: u32 = 0x10;
+    pub const NIIF_INFO: u32 = 0x01;
+    pub const NIIF_WARNING: u32 = 0x02;
     pub const NIM_ADD: u32 = 0x00;
+    pub const NIM_MODIFY: u32 = 0x01;
     pub const NIM_DELETE: u32 = 0x02;
 
     pub const TME_LEAVE: u32 = 0x0002;
@@ -415,6 +470,7 @@ mod win32 {
     pub const CC_FULLOPEN: u32 = 0x0002;
 
     pub const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 3;
+    pub const DWMWA_EXTENDED_FRAME_BOUNDS: u32 = 9;
     pub const DWMWA_EXCLUDED_FROM_PEEK: u32 = 12;
     pub const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
     pub const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
@@ -495,7 +551,22 @@ mod win32 {
         pub fn IsIconic(hwnd: HWND) -> i32;
         pub fn IsZoomed(hwnd: HWND) -> i32;
         pub fn GetCursorPos(lppoint: *mut POINT) -> i32;
+        pub fn ClientToScreen(hwnd: HWND, lppoint: *mut POINT) -> i32;
         pub fn ScreenToClient(hwnd: HWND, lppoint: *mut POINT) -> i32;
+        pub fn MonitorFromWindow(hwnd: HWND, dwflags: u32) -> isize;
+        pub fn RegisterHotKey(hwnd: HWND, id: i32, fsmodifiers: u32, vk: u32) -> i32;
+        pub fn UnregisterHotKey(hwnd: HWND, id: i32) -> i32;
+        pub fn SetWinEventHook(
+            event_min: u32,
+            event_max: u32,
+            hmod_win_event_proc: HINSTANCE,
+            pfn_win_event_proc: WINEVENTPROC,
+            id_process: u32,
+            id_thread: u32,
+            dw_flags: u32,
+        ) -> isize;
+        pub fn UnhookWinEvent(h_win_event_hook: isize) -> i32;
+        pub fn AttachThreadInput(id_attach: u32, id_attach_to: u32, f_attach: i32) -> i32;
         pub fn GetSystemMetrics(nindex: i32) -> i32;
         pub fn LoadCursorW(hinstance: HINSTANCE, lpcursorname: *const u16) -> HCURSOR;
         pub fn SetCursor(hcursor: HCURSOR) -> HCURSOR;
@@ -582,6 +653,15 @@ mod win32 {
         pub fn LoadLibraryA(lplibfilename: *const u8) -> isize;
         pub fn GetProcAddress(hmodule: isize, lpprocname: *const u8) -> usize;
         pub fn GetCurrentProcess() -> HANDLE;
+        pub fn GetCurrentThreadId() -> u32;
+        pub fn OpenProcess(dw_desired_access: u32, b_inherit_handle: i32, dw_process_id: u32) -> HANDLE;
+        pub fn CloseHandle(hobject: HANDLE) -> i32;
+        pub fn QueryFullProcessImageNameW(
+            hprocess: HANDLE,
+            dwflags: u32,
+            lpexename: *mut u16,
+            lpdwsize: *mut u32,
+        ) -> i32;
         pub fn SetPriorityClass(hprocess: HANDLE, dwpriorityclass: u32) -> i32;
         pub fn SetProcessWorkingSetSize(hprocess: HANDLE, dwmin: usize, dwmax: usize) -> i32;
         pub fn GlobalAlloc(uflags: u32, dwbytes: usize) -> HANDLE;
@@ -654,6 +734,12 @@ mod win32 {
             hwnd: HWND,
             dwattribute: u32,
             pvattribute: *const c_void,
+            cbattribute: u32,
+        ) -> i32;
+        pub fn DwmGetWindowAttribute(
+            hwnd: HWND,
+            dwattribute: u32,
+            pvattribute: *mut c_void,
             cbattribute: u32,
         ) -> i32;
         pub fn DwmExtendFrameIntoClientArea(hwnd: HWND, p_mar_inset: *const MARGINS) -> i32;
@@ -1319,6 +1405,879 @@ impl SettingsTab {
     }
 }
 
+// ---------- Feature 2: Configurable Global Hotkey (Message-Only Window) ----------
+
+mod hotkey {
+    use super::*;
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub struct HotkeyCombo {
+        pub mods: u32,
+        pub vk: u32,
+    }
+
+    pub struct HotkeyPreset {
+        pub label: &'static str,
+        pub combo_str: &'static str,
+        pub note: &'static str,
+        pub is_warning: bool,
+    }
+
+    // Forbidden presets intentionally omitted: Ctrl+Space (IME), Win+Space (language), Ctrl+Alt+Del (OS SAS)
+    pub const PRESETS: [HotkeyPreset; 4] = [
+        HotkeyPreset {
+            label: "Ctrl+Alt+Space",
+            combo_str: "Ctrl+Alt+Space",
+            note: "Default · free on stock Windows",
+            is_warning: false,
+        },
+        HotkeyPreset {
+            label: "Alt+Space",
+            combo_str: "Alt+Space",
+            note: "Warning: overrides window menu & clashes with PowerToys Run",
+            is_warning: true,
+        },
+        HotkeyPreset {
+            label: "Alt+`",
+            combo_str: "Alt+`",
+            note: "Warning: backtick key moves on non-US layouts",
+            is_warning: true,
+        },
+        HotkeyPreset {
+            label: "Caps Lock",
+            combo_str: "CapsLock",
+            note: "Warning: replaces the Caps Lock toggle function",
+            is_warning: true,
+        },
+    ];
+
+    impl Default for HotkeyCombo {
+        fn default() -> Self {
+            Self {
+                mods: MOD_CONTROL | MOD_ALT,
+                vk: VK_SPACE,
+            }
+        }
+    }
+
+    impl HotkeyCombo {
+        pub fn is_forbidden(mods: u32, vk: u32) -> bool {
+            // Ctrl+Alt+Del is always reserved by Windows SAS
+            (mods & MOD_CONTROL) != 0 && (mods & MOD_ALT) != 0 && vk == VK_DELETE as u32
+        }
+
+        pub fn parse(s: &str) -> Option<Self> {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            let mut mods = 0u32;
+            let mut vk: Option<u32> = None;
+            for part in trimmed.split('+') {
+                let p = part.trim().to_ascii_lowercase();
+                match p.as_str() {
+                    "ctrl" | "control" => mods |= MOD_CONTROL,
+                    "alt" => mods |= MOD_ALT,
+                    "shift" => mods |= MOD_SHIFT,
+                    "win" | "super" | "meta" => mods |= MOD_WIN,
+                    "space" => vk = Some(VK_SPACE),
+                    "`" | "backtick" | "grave" | "tilde" | "oem_3" => vk = Some(VK_OEM_3),
+                    "capslock" | "caps" | "caps lock" => vk = Some(VK_CAPITAL),
+                    "tab" => vk = Some(VK_TAB as u32),
+                    "enter" | "return" => vk = Some(VK_RETURN as u32),
+                    "esc" | "escape" => vk = Some(VK_ESCAPE as u32),
+                    "up" => vk = Some(VK_UP as u32),
+                    "down" => vk = Some(VK_DOWN as u32),
+                    "left" => vk = Some(VK_LEFT as u32),
+                    "right" => vk = Some(VK_RIGHT as u32),
+                    "home" => vk = Some(VK_HOME as u32),
+                    "end" => vk = Some(VK_END as u32),
+                    "del" | "delete" => vk = Some(VK_DELETE as u32),
+                    "ins" | "insert" => vk = Some(0x2D),
+                    "pgup" => vk = Some(0x21),
+                    "pgdn" => vk = Some(0x22),
+                    ";" | "semicolon" => vk = Some(0xBA),
+                    "/" | "slash" => vk = Some(0xBF),
+                    "\\" | "backslash" => vk = Some(0xDC),
+                    "[" => vk = Some(0xDB),
+                    "]" => vk = Some(0xDD),
+                    "-" | "minus" => vk = Some(0xBD),
+                    "=" | "equal" => vk = Some(0xBB),
+                    "," | "comma" => vk = Some(0xBC),
+                    "." | "period" => vk = Some(0xBE),
+                    "'" | "quote" => vk = Some(0xDE),
+                    k if k.starts_with('f') && k.len() <= 3 => {
+                        let n: u32 = k[1..].parse().ok()?;
+                        if (1..=24).contains(&n) {
+                            vk = Some(0x70 + (n - 1));
+                        } else {
+                            return None;
+                        }
+                    }
+                    k if k.len() == 1 => {
+                        let b = k.as_bytes()[0];
+                        if b.is_ascii_alphabetic() {
+                            vk = Some(b.to_ascii_uppercase() as u32);
+                        } else if b.is_ascii_digit() {
+                            vk = Some(b as u32);
+                        } else {
+                            return None;
+                        }
+                    }
+                    _ => return None,
+                }
+            }
+            let key = vk?;
+            if Self::is_forbidden(mods, key) {
+                return None;
+            }
+            Some(Self { mods, vk: key })
+        }
+
+        pub fn format_display(&self) -> String {
+            let mut parts: Vec<String> = Vec::with_capacity(5);
+            if (self.mods & MOD_CONTROL) != 0 {
+                parts.push("Ctrl".to_string());
+            }
+            if (self.mods & MOD_ALT) != 0 {
+                parts.push("Alt".to_string());
+            }
+            if (self.mods & MOD_SHIFT) != 0 {
+                parts.push("Shift".to_string());
+            }
+            if (self.mods & MOD_WIN) != 0 {
+                parts.push("Win".to_string());
+            }
+            parts.push(vk_display_name(self.vk));
+            parts.join("+")
+        }
+
+        pub fn format_config(&self) -> String {
+            if self.mods == 0 && self.vk == VK_CAPITAL {
+                "CapsLock".to_string()
+            } else {
+                self.format_display()
+            }
+        }
+    }
+
+    pub fn vk_display_name(vk: u32) -> String {
+        match vk {
+            VK_SPACE => "Space".to_string(),
+            VK_OEM_3 => "`".to_string(),
+            VK_CAPITAL => "Caps Lock".to_string(),
+            x if x == VK_TAB as u32 => "Tab".to_string(),
+            x if x == VK_RETURN as u32 => "Enter".to_string(),
+            x if x == VK_ESCAPE as u32 => "Esc".to_string(),
+            x if x == VK_UP as u32 => "Up".to_string(),
+            x if x == VK_DOWN as u32 => "Down".to_string(),
+            x if x == VK_LEFT as u32 => "Left".to_string(),
+            x if x == VK_RIGHT as u32 => "Right".to_string(),
+            x if x == VK_HOME as u32 => "Home".to_string(),
+            x if x == VK_END as u32 => "End".to_string(),
+            x if x == VK_DELETE as u32 => "Delete".to_string(),
+            0x2D => "Insert".to_string(),
+            0x21 => "PgUp".to_string(),
+            0x22 => "PgDn".to_string(),
+            0xBA => ";".to_string(),
+            0xBF => "/".to_string(),
+            0xDC => "\\".to_string(),
+            0xDB => "[".to_string(),
+            0xDD => "]".to_string(),
+            0xBD => "-".to_string(),
+            0xBB => "=".to_string(),
+            0xBC => ",".to_string(),
+            0xBE => ".".to_string(),
+            0xDE => "'".to_string(),
+            0x70..=0x87 => format!("F{}", vk - 0x70 + 1),
+            0x30..=0x39 | 0x41..=0x5A => (vk as u8 as char).to_string(),
+            _ => format!("VK_{:02X}", vk),
+        }
+    }
+
+    pub fn is_modifier_vk(vk: u32) -> bool {
+        matches!(
+            vk,
+            0x10 | 0x11 | 0x12 | 0x5B | 0x5C | 0xA0 | 0xA1 | 0xA2 | 0xA3 | 0xA4 | 0xA5
+        )
+    }
+
+    pub fn current_mods() -> u32 {
+        unsafe {
+            let mut m = 0u32;
+            if (GetKeyState(VK_CONTROL) as u16 & 0x8000) != 0 {
+                m |= MOD_CONTROL;
+            }
+            if (GetKeyState(VK_MENU) as u16 & 0x8000) != 0 {
+                m |= MOD_ALT;
+            }
+            if (GetKeyState(VK_SHIFT) as u16 & 0x8000) != 0 {
+                m |= MOD_SHIFT;
+            }
+            if (GetKeyState(VK_LWIN) as u16 & 0x8000) != 0
+                || (GetKeyState(VK_RWIN) as u16 & 0x8000) != 0
+            {
+                m |= MOD_WIN;
+            }
+            m
+        }
+    }
+
+    pub unsafe extern "system" fn hotkey_wndproc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if msg == WM_HOTKEY && wparam as i32 == HOTKEY_SUMMON_ID {
+            with_app(|app| app.toggle_summon_pill());
+            return 0;
+        }
+        DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+}
+
+// ---------- Feature 3: Optional Live Quick Calculator (Safe Recursive Descent) ----------
+
+mod calc {
+    pub const MAX_CALC_LEN: usize = 128;
+    const MAX_CALC_DEPTH: usize = 32;
+
+    #[derive(Clone, PartialEq, Eq)]
+    pub enum CalcState {
+        None,
+        Value(String),
+        Error(&'static str),
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum CalcErr {
+        NotMath,
+        Incomplete,
+        Syntax,
+        DivZero,
+        Domain,
+        TooDeep,
+    }
+
+    struct Parser<'a> {
+        bytes: &'a [u8],
+        pos: usize,
+        depth: usize,
+        saw_op_or_fn: bool,
+        saw_const: bool,
+        saw_digit: bool,
+    }
+
+    impl<'a> Parser<'a> {
+        fn new(s: &'a str) -> Self {
+            Self {
+                bytes: s.as_bytes(),
+                pos: 0,
+                depth: 0,
+                saw_op_or_fn: false,
+                saw_const: false,
+                saw_digit: false,
+            }
+        }
+
+        fn skip_ws(&mut self) {
+            while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
+                self.pos += 1;
+            }
+        }
+
+        fn peek(&self) -> Option<u8> {
+            self.bytes.get(self.pos).copied()
+        }
+
+        fn parse_expr(&mut self) -> Result<f64, CalcErr> {
+            let mut val = self.parse_term()?;
+            loop {
+                self.skip_ws();
+                match self.peek() {
+                    Some(b'+') => {
+                        self.pos += 1;
+                        self.saw_op_or_fn = true;
+                        val += self.parse_term()?;
+                    }
+                    Some(b'-') => {
+                        self.pos += 1;
+                        self.saw_op_or_fn = true;
+                        val -= self.parse_term()?;
+                    }
+                    _ => break,
+                }
+            }
+            Ok(val)
+        }
+
+        fn parse_term(&mut self) -> Result<f64, CalcErr> {
+            let mut val = self.parse_unary()?;
+            loop {
+                self.skip_ws();
+                match self.peek() {
+                    Some(b'*') => {
+                        self.pos += 1;
+                        self.saw_op_or_fn = true;
+                        val *= self.parse_unary()?;
+                    }
+                    Some(b'/') => {
+                        self.pos += 1;
+                        self.saw_op_or_fn = true;
+                        let rhs = self.parse_unary()?;
+                        if rhs == 0.0 {
+                            return Err(CalcErr::DivZero);
+                        }
+                        val /= rhs;
+                    }
+                    Some(b'%') => {
+                        self.pos += 1;
+                        self.saw_op_or_fn = true;
+                        let rhs = self.parse_unary()?;
+                        if rhs == 0.0 {
+                            return Err(CalcErr::DivZero);
+                        }
+                        val %= rhs;
+                    }
+                    _ => break,
+                }
+            }
+            Ok(val)
+        }
+
+        fn parse_unary(&mut self) -> Result<f64, CalcErr> {
+            self.skip_ws();
+            if self.depth >= MAX_CALC_DEPTH {
+                return Err(CalcErr::TooDeep);
+            }
+            match self.peek() {
+                Some(b'-') => {
+                    self.pos += 1;
+                    self.saw_op_or_fn = true;
+                    self.depth += 1;
+                    let r = self.parse_unary();
+                    self.depth -= 1;
+                    r.map(|v| -v)
+                }
+                Some(b'+') => {
+                    self.pos += 1;
+                    self.saw_op_or_fn = true;
+                    self.depth += 1;
+                    let r = self.parse_unary();
+                    self.depth -= 1;
+                    r
+                }
+                _ => self.parse_power(),
+            }
+        }
+
+        fn parse_power(&mut self) -> Result<f64, CalcErr> {
+            let base = self.parse_primary()?;
+            self.skip_ws();
+            if self.peek() == Some(b'^') {
+                self.pos += 1;
+                self.saw_op_or_fn = true;
+                self.depth += 1;
+                let exp = self.parse_unary();
+                self.depth -= 1;
+                let exp = exp?;
+                let res = base.powf(exp);
+                if !res.is_finite() {
+                    return Err(CalcErr::Domain);
+                }
+                return Ok(res);
+            }
+            Ok(base)
+        }
+
+        fn parse_primary(&mut self) -> Result<f64, CalcErr> {
+            self.skip_ws();
+            let b = match self.peek() {
+                Some(c) => c,
+                None => return Err(CalcErr::Incomplete),
+            };
+            if b == b'(' {
+                if self.depth >= MAX_CALC_DEPTH {
+                    return Err(CalcErr::TooDeep);
+                }
+                self.pos += 1;
+                self.saw_op_or_fn = true;
+                self.depth += 1;
+                let v = self.parse_expr();
+                self.depth -= 1;
+                let v = v?;
+                self.skip_ws();
+                if self.peek() == Some(b')') {
+                    self.pos += 1;
+                    return Ok(v);
+                }
+                return Err(CalcErr::Incomplete);
+            }
+            if b.is_ascii_digit() || b == b'.' {
+                return self.parse_number();
+            }
+            if b.is_ascii_alphabetic() {
+                return self.parse_ident();
+            }
+            Err(CalcErr::Syntax)
+        }
+
+        fn parse_number(&mut self) -> Result<f64, CalcErr> {
+            let start = self.pos;
+            let mut dots = 0u32;
+            let mut digits = 0u32;
+            while let Some(c) = self.peek() {
+                if c.is_ascii_digit() {
+                    digits += 1;
+                    self.pos += 1;
+                } else if c == b'.' {
+                    dots += 1;
+                    if dots > 1 {
+                        return Err(CalcErr::Syntax);
+                    }
+                    self.pos += 1;
+                } else {
+                    break;
+                }
+            }
+            if digits == 0 {
+                return Err(CalcErr::NotMath);
+            }
+            self.saw_digit = true;
+            let s = std::str::from_utf8(&self.bytes[start..self.pos]).map_err(|_| CalcErr::Syntax)?;
+            let v = s.parse::<f64>().map_err(|_| CalcErr::Syntax)?;
+            if !v.is_finite() {
+                return Err(CalcErr::Domain);
+            }
+            Ok(v)
+        }
+
+        fn parse_ident(&mut self) -> Result<f64, CalcErr> {
+            let start = self.pos;
+            while let Some(c) = self.peek() {
+                if c.is_ascii_alphabetic() {
+                    self.pos += 1;
+                } else {
+                    break;
+                }
+            }
+            let raw = std::str::from_utf8(&self.bytes[start..self.pos]).map_err(|_| CalcErr::NotMath)?;
+            let name = raw.to_ascii_lowercase();
+            self.skip_ws();
+            if self.peek() == Some(b'(') {
+                let is_known_fn = matches!(
+                    name.as_str(),
+                    "sqrt" | "abs" | "round" | "min" | "max" | "sin" | "cos" | "tan" | "log" | "ln"
+                );
+                if !is_known_fn {
+                    return Err(CalcErr::NotMath);
+                }
+                if self.depth >= MAX_CALC_DEPTH {
+                    return Err(CalcErr::TooDeep);
+                }
+                self.saw_op_or_fn = true;
+                self.pos += 1;
+                self.depth += 1;
+                let mut args: Vec<f64> = Vec::with_capacity(2);
+                self.skip_ws();
+                if self.peek() == Some(b')') {
+                    self.depth -= 1;
+                    return Err(CalcErr::Incomplete);
+                }
+                loop {
+                    match self.parse_expr() {
+                        Ok(a) => args.push(a),
+                        Err(e) => {
+                            self.depth -= 1;
+                            return Err(e);
+                        }
+                    }
+                    self.skip_ws();
+                    if self.peek() == Some(b',') {
+                        self.pos += 1;
+                        if args.len() >= 2 {
+                            self.depth -= 1;
+                            return Err(CalcErr::Syntax);
+                        }
+                        continue;
+                    }
+                    break;
+                }
+                self.depth -= 1;
+                if self.peek() != Some(b')') {
+                    return Err(CalcErr::Incomplete);
+                }
+                self.pos += 1;
+                let res = match name.as_str() {
+                    "sqrt" if args.len() == 1 => {
+                        if args[0] < 0.0 {
+                            return Err(CalcErr::Domain);
+                        }
+                        args[0].sqrt()
+                    }
+                    "abs" if args.len() == 1 => args[0].abs(),
+                    "round" if args.len() == 1 => args[0].round(),
+                    "sin" if args.len() == 1 => args[0].sin(),
+                    "cos" if args.len() == 1 => args[0].cos(),
+                    "tan" if args.len() == 1 => args[0].tan(),
+                    "log" if args.len() == 1 => {
+                        if args[0] <= 0.0 {
+                            return Err(CalcErr::Domain);
+                        }
+                        args[0].log10()
+                    }
+                    "ln" if args.len() == 1 => {
+                        if args[0] <= 0.0 {
+                            return Err(CalcErr::Domain);
+                        }
+                        args[0].ln()
+                    }
+                    "min" if args.len() == 2 => args[0].min(args[1]),
+                    "max" if args.len() == 2 => args[0].max(args[1]),
+                    _ => return Err(CalcErr::Syntax),
+                };
+                if !res.is_finite() {
+                    return Err(CalcErr::Domain);
+                }
+                return Ok(res);
+            }
+            match name.as_str() {
+                "pi" => {
+                    self.saw_const = true;
+                    Ok(std::f64::consts::PI)
+                }
+                "e" => {
+                    self.saw_const = true;
+                    Ok(std::f64::consts::E)
+                }
+                _ => Err(CalcErr::NotMath),
+            }
+        }
+    }
+
+    fn looks_like_broken_math(s: &str) -> bool {
+        let low = s.to_ascii_lowercase();
+        let has_digit = low.bytes().any(|b| b.is_ascii_digit());
+        let has_op = low.bytes().any(|b| matches!(b, b'+' | b'-' | b'*' | b'/' | b'^' | b'%'));
+        let has_paren = low.bytes().any(|b| b == b'(' || b == b')');
+        let has_alpha = low.bytes().any(|b| b.is_ascii_alphabetic());
+        let has_fn = ["sqrt(", "abs(", "round(", "min(", "max(", "sin(", "cos(", "tan(", "log(", "ln("]
+            .iter()
+            .any(|p| low.contains(p));
+        // Avoid flagging URLs/paths/plain words/dates like "2026-01-01" or "foo-bar"
+        if low.contains("://") || low.contains("www.") || low.contains('\\') {
+            return false;
+        }
+        if has_fn {
+            return true;
+        }
+        // Reject arbitrary words mixed with operators (e.g. "c++", "node-js")
+        if has_alpha && !has_digit {
+            return false;
+        }
+        has_digit && (has_op || has_paren)
+    }
+
+    fn add_thousands_sep(int_part: &str) -> String {
+        let (neg, digits) = match int_part.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, int_part),
+        };
+        if digits.len() <= 3 {
+            return int_part.to_string();
+        }
+        let mut out = String::with_capacity(int_part.len() + digits.len() / 3);
+        if neg {
+            out.push('-');
+        }
+        for (i, ch) in digits.chars().enumerate() {
+            if i > 0 && (digits.len() - i) % 3 == 0 {
+                out.push(',');
+            }
+            out.push(ch);
+        }
+        out
+    }
+
+    pub fn format_number(raw: f64) -> String {
+        if !raw.is_finite() {
+            return "Error".to_string();
+        }
+        let v = if raw.abs() < 1e-12 { 0.0 } else { raw };
+        let abs = v.abs();
+        if abs >= 1e12 || (v != 0.0 && abs < 1e-9) {
+            let s = format!("{:.9e}", v);
+            if let Some((mant, exp)) = s.split_once('e') {
+                let m = mant.trim_end_matches('0').trim_end_matches('.');
+                return format!("{}e{}", m, exp);
+            }
+            return s;
+        }
+        // Round to 10 significant digits to eliminate 0.1+0.2 noise & sin(pi) leftovers
+        let dec_places = if abs >= 1.0 {
+            let int_digits = abs.log10().floor() as i32 + 1;
+            (10 - int_digits).clamp(0, 9) as usize
+        } else {
+            9usize
+        };
+        let s = format!("{:.*}", dec_places, v);
+        let cleaned = if s.contains('.') {
+            s.trim_end_matches('0').trim_end_matches('.').to_string()
+        } else {
+            s
+        };
+        let cleaned = if cleaned == "-0" { "0".to_string() } else { cleaned };
+        if let Some((ip, fp)) = cleaned.split_once('.') {
+            format!("{}.{}", add_thousands_sep(ip), fp)
+        } else {
+            add_thousands_sep(&cleaned)
+        }
+    }
+
+    pub fn evaluate(input: &str) -> CalcState {
+        let trimmed = input.trim();
+        if trimmed.is_empty() || trimmed.len() > MAX_CALC_LEN {
+            return CalcState::None;
+        }
+        let mut p = Parser::new(trimmed);
+        match p.parse_expr() {
+            Ok(val) => {
+                p.skip_ws();
+                if p.pos != p.bytes.len() {
+                    if looks_like_broken_math(trimmed) {
+                        return CalcState::Error("Syntax");
+                    }
+                    return CalcState::None;
+                }
+                // Bare numbers (e.g. "2026") should remain normal search queries
+                if !p.saw_op_or_fn && !p.saw_const {
+                    return CalcState::None;
+                }
+                if !val.is_finite() {
+                    return CalcState::Error("Error");
+                }
+                CalcState::Value(format_number(val))
+            }
+            Err(CalcErr::DivZero) => CalcState::Error("Div by 0"),
+            Err(CalcErr::Domain) => CalcState::Error("Math err"),
+            Err(CalcErr::TooDeep) => CalcState::Error("Too deep"),
+            Err(CalcErr::Incomplete) => {
+                if looks_like_broken_math(trimmed) {
+                    CalcState::Error("Incomplete")
+                } else {
+                    CalcState::None
+                }
+            }
+            Err(CalcErr::Syntax) => {
+                if looks_like_broken_math(trimmed) {
+                    CalcState::Error("Error")
+                } else {
+                    CalcState::None
+                }
+            }
+            Err(CalcErr::NotMath) => CalcState::None,
+        }
+    }
+}
+
+// ---------- Feature 1: Target Window Overlay (SetWinEventHook + PID Match + Client Rect) ----------
+
+mod target_overlay {
+    use super::*;
+
+    pub const SPLASH_STABLE_MS: u32 = 1500;
+    pub const CLIENT_MARGIN_LOGICAL: f32 = 16.0;
+
+    pub fn window_title(hwnd: HWND) -> String {
+        if hwnd == 0 {
+            return String::new();
+        }
+        unsafe {
+            let len = GetWindowTextLengthW(hwnd);
+            if len <= 0 {
+                return String::new();
+            }
+            let cap = (len as usize).min(256);
+            let mut buf = vec![0u16; cap + 1];
+            let got = GetWindowTextW(hwnd, buf.as_mut_ptr(), (cap + 1) as i32);
+            if got <= 0 {
+                return String::new();
+            }
+            String::from_utf16_lossy(&buf[..got as usize])
+        }
+    }
+
+    pub fn process_basename(pid: u32) -> Option<String> {
+        if pid == 0 {
+            return None;
+        }
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h == 0 {
+                return None;
+            }
+            let mut buf = [0u16; 512];
+            let mut sz = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut sz);
+            CloseHandle(h);
+            if ok == 0 || sz == 0 {
+                return None;
+            }
+            let full = String::from_utf16_lossy(&buf[..sz as usize]);
+            full.rsplit(['\\', '/']).next().map(|s| s.to_string())
+        }
+    }
+
+    pub fn window_pid(hwnd: HWND) -> u32 {
+        if hwnd == 0 {
+            return 0;
+        }
+        let mut pid = 0u32;
+        unsafe {
+            win32_ext::GetWindowThreadProcessId(hwnd, &mut pid);
+        }
+        pid
+    }
+
+    /// Initial discovery match only — once a PID is captured, matching uses PID exclusively.
+    pub fn matches_discovery(hwnd: HWND, pid: u32, needle: &str) -> bool {
+        let q = needle.trim().to_ascii_lowercase();
+        if q.is_empty() || hwnd == 0 || pid == 0 {
+            return false;
+        }
+        if let Some(exe) = process_basename(pid) {
+            if exe.to_ascii_lowercase().contains(&q) {
+                return true;
+            }
+        }
+        let title = window_title(hwnd);
+        title.to_ascii_lowercase().contains(&q)
+    }
+
+    pub fn client_screen_rect(hwnd: HWND) -> Option<RECT> {
+        if hwnd == 0 || unsafe { win32_ext::IsWindow(hwnd) } == 0 {
+            return None;
+        }
+        let mut cr = RECT::default();
+        let mut origin = POINT { x: 0, y: 0 };
+        unsafe {
+            if GetClientRect(hwnd, &mut cr) == 0 {
+                return None;
+            }
+            if ClientToScreen(hwnd, &mut origin) == 0 {
+                return None;
+            }
+        }
+        Some(RECT {
+            left: origin.x,
+            top: origin.y,
+            right: origin.x + (cr.right - cr.left),
+            bottom: origin.y + (cr.bottom - cr.top),
+        })
+    }
+
+    pub fn extended_frame_bounds(hwnd: HWND) -> (i32, RECT) {
+        let mut rc = RECT::default();
+        let hr = unsafe {
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_EXTENDED_FRAME_BOUNDS,
+                &mut rc as *mut RECT as *mut c_void,
+                size_of::<RECT>() as u32,
+            )
+        };
+        (hr, rc)
+    }
+
+    /// Logs GetClientRect, ClientToScreen, GetWindowRect, and DWMWA_EXTENDED_FRAME_BOUNDS once per target HWND.
+    pub fn log_target_geometry_once(hwnd: HWND, pid: u32) {
+        let mut cr = RECT::default();
+        let mut wr = RECT::default();
+        let mut origin = POINT { x: 0, y: 0 };
+        unsafe {
+            let _ = GetClientRect(hwnd, &mut cr);
+            let _ = ClientToScreen(hwnd, &mut origin);
+            let _ = GetWindowRect(hwnd, &mut wr);
+        }
+        let (hr_ext, ext) = extended_frame_bounds(hwnd);
+        let dpi = unsafe { GetDpiForWindow(hwnd) };
+        let title = window_title(hwnd);
+        log_diag(&format!(
+            "Overlay target geometry (hwnd=0x{:X}, pid={}, dpi={}, title='{}'): \
+GetClientRect=({},{},{},{}) [{}x{}] | ClientToScreen(0,0)=({},{}) | \
+GetWindowRect=({},{},{},{}) [{}x{}] | DWMWA_EXTENDED_FRAME_BOUNDS(hr=0x{:08X})=({},{},{},{}) [{}x{}]",
+            hwnd,
+            pid,
+            dpi,
+            title,
+            cr.left, cr.top, cr.right, cr.bottom, cr.right - cr.left, cr.bottom - cr.top,
+            origin.x, origin.y,
+            wr.left, wr.top, wr.right, wr.bottom, wr.right - wr.left, wr.bottom - wr.top,
+            hr_ext as u32,
+            ext.left, ext.top, ext.right, ext.bottom, ext.right - ext.left, ext.bottom - ext.top,
+        ));
+    }
+
+    /// Compute bottom-left physical-pixel anchor strictly clamped inside the target's client rect.
+    /// Returns (x, y, pw, ph, target_dpi_scale, hmonitor, client_screen_rect).
+    pub fn compute_overlay_placement(
+        target_hwnd: HWND,
+        logical_w: f32,
+        logical_h: f32,
+    ) -> Option<(i32, i32, i32, i32, f32, isize, RECT)> {
+        if target_hwnd == 0 {
+            return None;
+        }
+        unsafe {
+            if win32_ext::IsWindow(target_hwnd) == 0
+                || IsIconic(target_hwnd) != 0
+                || win32_ext::IsWindowVisible(target_hwnd) == 0
+            {
+                return None;
+            }
+        }
+        let csr = client_screen_rect(target_hwnd)?;
+        let cw = csr.right - csr.left;
+        let ch = csr.bottom - csr.top;
+        if cw < 80 || ch < 48 {
+            return None;
+        }
+        let tdpi = dpi_scale(target_hwnd);
+        let mon = unsafe { MonitorFromWindow(target_hwnd, MONITOR_DEFAULTTONEAREST) };
+
+        let mut margin = (CLIENT_MARGIN_LOGICAL * tdpi).round() as i32;
+        margin = margin.min((cw / 16).max(4)).min((ch / 16).max(4));
+        let max_pw = (cw - margin * 2).max(120).min(cw);
+        let max_ph = (ch - margin * 2).max(28).min(ch);
+        let pw = ((logical_w * tdpi).round() as i32).clamp(120.min(max_pw), max_pw);
+        let ph = ((logical_h * tdpi).round() as i32).clamp(28.min(max_ph), max_ph);
+
+        // Anchor bottom-left inside client rect (never overlaps centered Realms button)
+        let raw_x = csr.left + margin;
+        let raw_y = csr.bottom - margin - ph;
+        let x = raw_x.clamp(csr.left, (csr.right - pw).max(csr.left));
+        let y = raw_y.clamp(csr.top, (csr.bottom - ph).max(csr.top));
+
+        Some((x, y, pw, ph, tdpi, mon, csr))
+    }
+
+    pub unsafe extern "system" fn win_event_proc(
+        _hook: isize,
+        event: u32,
+        hwnd: HWND,
+        id_object: i32,
+        id_child: i32,
+        _thread: u32,
+        _time: u32,
+    ) {
+        if id_object != OBJID_WINDOW || id_child != CHILDID_SELF {
+            return;
+        }
+        with_app(|app| app.on_win_event(event, hwnd));
+    }
+}
+
 #[derive(Clone)]
 struct Settings {
     engine: SearchEngine,
@@ -1397,6 +2356,16 @@ struct Settings {
     results_files: bool,
     results_settings: bool,
     results_web: bool,
+
+    // Target-window overlay (PID-matched, SetWinEventHook, splash guard, client-rect bottom-left)
+    overlay_mode_enabled: bool,
+    overlay_target_match: String,
+
+    // Global summon hotkey (Ctrl+Alt+Space default)
+    hotkey_str: String,
+
+    // Optional live quick calculator (default on)
+    calc_enabled: bool,
 }
 
 impl Default for Settings {
@@ -1468,6 +2437,10 @@ impl Default for Settings {
             results_files: true,
             results_settings: true,
             results_web: true,
+            overlay_mode_enabled: true,
+            overlay_target_match: "OneClient".to_string(),
+            hotkey_str: "Ctrl+Alt+Space".to_string(),
+            calc_enabled: true,
         }
     }
 }
@@ -1782,6 +2755,17 @@ fn apply_kv_validated(s: &mut Settings, k: &str, v: &str, line_no: usize, warnin
         "results_files" => parse_b!(s.results_files),
         "results_settings" => parse_b!(s.results_settings),
         "results_web" => parse_b!(s.results_web),
+        "overlay_mode_enabled" => parse_b!(s.overlay_mode_enabled),
+        "overlay_target_match" => s.overlay_target_match = v.replace(['\r', '\n'], "").trim().to_string(),
+        "hotkey" => {
+            let clean = vt.replace(['\r', '\n'], "");
+            if hotkey::HotkeyCombo::parse(&clean).is_some() {
+                s.hotkey_str = clean;
+            } else {
+                warn_cfg!("invalid hotkey '{}', keeping '{}'", vt, s.hotkey_str);
+            }
+        }
+        "calc_enabled" => parse_b!(s.calc_enabled),
         other => {
             warn_cfg!("unknown key '{}' ignored", other);
         }
@@ -1958,7 +2942,8 @@ launch_at_login={}\nfast_startup={}\nadmin_startup_priority={}\nhigh_priority={}
 sleep_when_idle={}\nsleep_after_secs={}\n\
 clear_after_search={}\nrefocus_after_search={}\nopen_direct_urls={}\n\
 auto_update={}\nauto_install_updates={}\n\
-search_results_enabled={}\nresults_apps={}\nresults_files={}\nresults_settings={}\nresults_web={}\n",
+search_results_enabled={}\nresults_apps={}\nresults_files={}\nresults_settings={}\nresults_web={}\n\
+overlay_mode_enabled={}\noverlay_target_match={}\nhotkey={}\ncalc_enabled={}\n",
             s.engine.id(),
             s.custom_engine_url.replace(['\r', '\n'], ""),
             b(s.use_custom_label),
@@ -2025,6 +3010,10 @@ search_results_enabled={}\nresults_apps={}\nresults_files={}\nresults_settings={
             b(s.results_files),
             b(s.results_settings),
             b(s.results_web),
+            b(s.overlay_mode_enabled),
+            s.overlay_target_match.replace(['\r', '\n'], ""),
+            s.hotkey_str.replace(['\r', '\n'], ""),
+            b(s.calc_enabled),
         ),
     );
     let _ = fs::write(config_path(), out);
@@ -3921,6 +4910,7 @@ const TRAY_ICON_ID: u32 = 1;
 const ID_EDIT_SEARCH: isize = 1001;
 const ID_EDIT_LABEL: isize = 1002;
 const ID_EDIT_ENGINE_URL: isize = 1003;
+const ID_EDIT_TARGET_MATCH: isize = 1004;
 
 const SWP_SHOWWINDOW_FLAG: u32 = 0x0040;
 const WM_ACTIVATEAPP_NONE: usize = 0;
@@ -4491,6 +5481,7 @@ enum HitKind {
     SetTypingSwatch(u32),
     Slider(SliderId),
     Button(BtnId),
+    SelectHotkeyPreset(usize),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -4528,6 +5519,8 @@ enum ToggleId {
     ResultsSettings,
     ResultsWeb,
     BlurEnabled,
+    OverlayModeEnabled,
+    CalcEnabled,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -4576,6 +5569,8 @@ enum BtnId {
     ResetDefaults,
     OpenGithubRepo,
     CopyDiagnostics,
+    CaptureHotkey,
+    ResetHotkey,
 }
 
 #[derive(Clone, Copy)]
@@ -4770,6 +5765,7 @@ struct App {
     settings_search_edit: HWND,
     settings_label_edit: HWND,
     settings_url_edit: HWND,
+    settings_target_edit: HWND,
     settings_syncing_edits: bool,
     settings_reset_confirm: bool,
     settings_startup_msg: String,
@@ -4781,11 +5777,36 @@ struct App {
     settings_preview_spark: Option<Instant>,
     settings_preview_last_tick: Instant,
     settings_preview_anim_on: bool,
-    settings_last_edit_rects: (Option<(i32, i32, i32, i32)>, Option<(i32, i32, i32, i32)>, Option<(i32, i32, i32, i32)>),
+    settings_last_edit_rects: (Option<(i32, i32, i32, i32)>, Option<(i32, i32, i32, i32)>, Option<(i32, i32, i32, i32)>, Option<(i32, i32, i32, i32)>),
     settings_hover_tab_tip: Option<(SettingsTab, i32, i32)>,
     settings_scrollbar_drag: Option<(i32, f32)>,
     settings_diag_msg: String,
     cfg_hot_reload_warn: usize,
+
+    // Target-window overlay (PID-based, SetWinEventHook, splash guard, physical client rect)
+    overlay_hooks: [isize; 2],
+    overlay_target_pid: u32,
+    overlay_target_hwnd: HWND,
+    overlay_target_mon: isize,
+    overlay_logged_hwnd: HWND,
+    overlay_last_client_size: Option<(i32, i32)>,
+    overlay_stable_ready: bool,
+    overlay_showing: bool,
+    overlay_clamped_size: Option<(i32, i32)>,
+
+    // Global hotkey summon (message-only window)
+    hotkey_hwnd: HWND,
+    hotkey_active: hotkey::HotkeyCombo,
+    hotkey_registered: bool,
+    hotkey_capturing: bool,
+    hotkey_conflict_msg: String,
+    summoned_active: bool,
+    prev_foreground_hwnd: HWND,
+
+    // Live quick calculator (default on, cached against query)
+    calc_cached_input: String,
+    calc_state: calc::CalcState,
+    calc_copied_until: Option<Instant>,
 }
 
 thread_local! {
@@ -4884,6 +5905,7 @@ impl App {
             settings_search_edit: 0,
             settings_label_edit: 0,
             settings_url_edit: 0,
+            settings_target_edit: 0,
             settings_syncing_edits: false,
             settings_reset_confirm: false,
             settings_startup_msg: String::new(),
@@ -4895,11 +5917,30 @@ impl App {
             settings_preview_spark: None,
             settings_preview_last_tick: Instant::now(),
             settings_preview_anim_on: false,
-            settings_last_edit_rects: (None, None, None),
+            settings_last_edit_rects: (None, None, None, None),
             settings_hover_tab_tip: None,
             settings_scrollbar_drag: None,
             settings_diag_msg: String::new(),
             cfg_hot_reload_warn: LAST_CFG_WARNINGS.load(Ordering::Relaxed),
+            overlay_hooks: [0, 0],
+            overlay_target_pid: 0,
+            overlay_target_hwnd: 0,
+            overlay_target_mon: 0,
+            overlay_logged_hwnd: 0,
+            overlay_last_client_size: None,
+            overlay_stable_ready: false,
+            overlay_showing: false,
+            overlay_clamped_size: None,
+            hotkey_hwnd: 0,
+            hotkey_active: hotkey::HotkeyCombo::default(),
+            hotkey_registered: false,
+            hotkey_capturing: false,
+            hotkey_conflict_msg: String::new(),
+            summoned_active: false,
+            prev_foreground_hwnd: 0,
+            calc_cached_input: String::new(),
+            calc_state: calc::CalcState::None,
+            calc_copied_until: None,
         }
     }
 
@@ -4908,6 +5949,11 @@ impl App {
     }
 
     fn widget_pill_size_px(&self) -> (i32, i32) {
+        if self.overlay_showing {
+            if let Some((cw, ch)) = self.overlay_clamped_size {
+                return (cw.max(120), ch.max(28));
+            }
+        }
         let w = (self.settings.width * self.widget_dpi).round() as i32;
         let h = (self.settings.height * self.widget_dpi).round() as i32;
         (w.max(160), h.max(28))
@@ -4981,16 +6027,594 @@ impl App {
     }
 
     fn sync_wind_timer(&self) {
+        // Event-driven via SetWinEventHook (zero polling timer).
+    }
+
+    // ---- Feature 1: Event-Driven Target Overlay (SetWinEventHook + PID Match + Splash Guard) ----
+
+    fn install_win_event_hooks(&mut self) {
+        self.remove_win_event_hooks();
+        let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+        unsafe {
+            let h1 = SetWinEventHook(
+                EVENT_SYSTEM_FOREGROUND,
+                EVENT_SYSTEM_FOREGROUND,
+                0,
+                Some(target_overlay::win_event_proc),
+                0,
+                0,
+                flags,
+            );
+            let h2 = SetWinEventHook(
+                EVENT_OBJECT_DESTROY,
+                EVENT_OBJECT_LOCATIONCHANGE,
+                0,
+                Some(target_overlay::win_event_proc),
+                0,
+                0,
+                flags,
+            );
+            self.overlay_hooks = [h1, h2];
+        }
+    }
+
+    fn remove_win_event_hooks(&mut self) {
+        unsafe {
+            for slot in &mut self.overlay_hooks {
+                if *slot != 0 {
+                    let _ = UnhookWinEvent(*slot);
+                    *slot = 0;
+                }
+            }
+        }
+    }
+
+    fn set_widget_overlay_style(&self, no_activate: bool) {
         if self.widget_hwnd == 0 {
             return;
         }
         unsafe {
-            if self.settings.window_layer == WindowLayer::DesktopOnly && self.settings.keep_visible_win_d {
-                let _ = SetTimer(self.widget_hwnd, TIMER_WIND_CHECK, 3000, 0);
+            let mut ex = get_window_long_ptr(self.widget_hwnd, GWL_EXSTYLE) as u32;
+            ex |= WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+            ex &= !WS_EX_APPWINDOW;
+            if no_activate {
+                ex |= WS_EX_NOACTIVATE;
             } else {
-                let _ = KillTimer(self.widget_hwnd, TIMER_WIND_CHECK);
+                ex &= !WS_EX_NOACTIVATE;
+            }
+            set_window_long_ptr(self.widget_hwnd, GWL_EXSTYLE, ex as isize);
+            let _ = SetWindowPos(
+                self.widget_hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+    }
+
+    fn hide_pill_window(&mut self) {
+        if self.widget_hwnd != 0 {
+            unsafe {
+                let _ = KillTimer(self.widget_hwnd, TIMER_OVERLAY_STABLE);
+                ShowWindow(self.widget_hwnd, SW_HIDE);
             }
         }
+        compositor::destroy_blur_hwnd(&mut self.widget_blur_hwnd);
+        self.widget_blur_key = (false, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        self.overlay_showing = false;
+        self.widget_focused = false;
+        self.widget_hovered = false;
+        self.sel_anchor = None;
+        self.clear_search_results(true);
+        self.stop_widget_anim();
+        if self.settings_hwnd == 0 {
+            trim_ram();
+        }
+    }
+
+    fn disarm_overlay_and_hide(&mut self) {
+        self.overlay_stable_ready = false;
+        if self.widget_hwnd != 0 {
+            unsafe {
+                let _ = KillTimer(self.widget_hwnd, TIMER_OVERLAY_STABLE);
+            }
+        }
+        if !self.summoned_active {
+            self.hide_pill_window();
+        }
+    }
+
+    fn arm_overlay_stability_timer(&mut self, hwnd: HWND) {
+        self.overlay_stable_ready = false;
+        self.overlay_target_hwnd = hwnd;
+        if let Some(csr) = target_overlay::client_screen_rect(hwnd) {
+            self.overlay_last_client_size = Some((csr.right - csr.left, csr.bottom - csr.top));
+            self.overlay_target_mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+        } else {
+            self.overlay_last_client_size = None;
+            self.overlay_target_mon = 0;
+        }
+        if !self.summoned_active && self.overlay_showing {
+            self.hide_pill_window();
+        }
+        if self.widget_hwnd != 0 {
+            unsafe {
+                let _ = SetTimer(self.widget_hwnd, TIMER_OVERLAY_STABLE, target_overlay::SPLASH_STABLE_MS, 0);
+            }
+        }
+    }
+
+    fn update_overlay_position_from_target(&mut self, target_hwnd: HWND, show_now: bool) {
+        let Some((x, y, pw, ph, tdpi, mon, csr)) = target_overlay::compute_overlay_placement(
+            target_hwnd,
+            self.settings.width,
+            self.settings.height,
+        ) else {
+            self.disarm_overlay_and_hide();
+            return;
+        };
+        if self.overlay_target_mon != 0 && mon != self.overlay_target_mon {
+            // Target moved to another monitor: hide immediately and require fresh stability delay
+            self.arm_overlay_stability_timer(target_hwnd);
+            return;
+        }
+        self.overlay_target_mon = mon;
+        self.overlay_last_client_size = Some((csr.right - csr.left, csr.bottom - csr.top));
+        self.widget_dpi = tdpi;
+        self.overlay_clamped_size = Some((pw, ph));
+        self.widget_pos_x = x;
+        self.widget_pos_y = y;
+
+        if show_now || self.overlay_showing {
+            self.overlay_showing = true;
+            if !self.summoned_active {
+                self.set_widget_overlay_style(true);
+            }
+            self.render_widget();
+            unsafe {
+                ShowWindow(self.widget_hwnd, SW_SHOWNOACTIVATE);
+                let _ = SetWindowPos(
+                    self.widget_hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+
+    fn sync_foreground_for_overlay(&mut self, fg: HWND) {
+        if !self.settings.overlay_mode_enabled {
+            return;
+        }
+        if fg == 0 || fg == self.widget_hwnd || fg == self.settings_hwnd || fg == self.menu_hwnd {
+            return;
+        }
+        let pid = target_overlay::window_pid(fg);
+        if pid == 0 {
+            self.disarm_overlay_and_hide();
+            return;
+        }
+        if self.overlay_target_pid == 0 {
+            if target_overlay::matches_discovery(fg, pid, &self.settings.overlay_target_match) {
+                self.overlay_target_pid = pid;
+                self.overlay_target_hwnd = fg;
+                if self.overlay_logged_hwnd != fg {
+                    self.overlay_logged_hwnd = fg;
+                    target_overlay::log_target_geometry_once(fg, pid);
+                }
+                self.arm_overlay_stability_timer(fg);
+            } else {
+                self.disarm_overlay_and_hide();
+            }
+        } else if pid == self.overlay_target_pid {
+            // Strictly match by PID once discovered
+            if self.overlay_logged_hwnd != fg {
+                self.overlay_logged_hwnd = fg;
+                target_overlay::log_target_geometry_once(fg, pid);
+            }
+            if fg != self.overlay_target_hwnd || !self.overlay_stable_ready {
+                self.arm_overlay_stability_timer(fg);
+            }
+        } else {
+            self.disarm_overlay_and_hide();
+        }
+    }
+
+    fn on_win_event(&mut self, event: u32, hwnd: HWND) {
+        if hwnd == 0 || hwnd == self.widget_hwnd || hwnd == self.menu_hwnd || hwnd == self.settings_hwnd {
+            return;
+        }
+        // Keep DesktopOnly Win+D guard event-driven (replaces 3s TIMER_WIND_CHECK poll)
+        if !self.settings.overlay_mode_enabled && !self.summoned_active {
+            if event == EVENT_SYSTEM_FOREGROUND
+                && self.settings.window_layer == WindowLayer::DesktopOnly
+                && self.settings.keep_visible_win_d
+                && self.widget_hwnd != 0
+                && unsafe { IsIconic(self.widget_hwnd) } != 0
+            {
+                unsafe {
+                    ShowWindow(self.widget_hwnd, SW_SHOWNOACTIVATE);
+                    SetWindowPos(self.widget_hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    if self.widget_blur_hwnd != 0 {
+                        ShowWindow(self.widget_blur_hwnd, SW_SHOWNOACTIVATE);
+                        compositor::place_below_owner(self.widget_blur_hwnd, self.widget_hwnd);
+                    }
+                }
+            }
+            return;
+        }
+        if !self.settings.overlay_mode_enabled {
+            return;
+        }
+        match event {
+            EVENT_SYSTEM_FOREGROUND => {
+                self.sync_foreground_for_overlay(hwnd);
+            }
+            EVENT_OBJECT_DESTROY => {
+                if hwnd == self.overlay_target_hwnd {
+                    self.overlay_target_pid = 0;
+                    self.overlay_target_hwnd = 0;
+                    self.overlay_logged_hwnd = 0;
+                    self.overlay_last_client_size = None;
+                    self.overlay_target_mon = 0;
+                    self.disarm_overlay_and_hide();
+                }
+            }
+            EVENT_OBJECT_HIDE => {
+                let pid = target_overlay::window_pid(hwnd);
+                if self.overlay_target_pid != 0 && pid == self.overlay_target_pid && hwnd == self.overlay_target_hwnd {
+                    self.disarm_overlay_and_hide();
+                }
+            }
+            EVENT_OBJECT_SHOW => {
+                let pid = target_overlay::window_pid(hwnd);
+                let fg = unsafe { win32_ext::GetForegroundWindow() };
+                if self.overlay_target_pid != 0 && pid == self.overlay_target_pid && hwnd == fg {
+                    self.arm_overlay_stability_timer(hwnd);
+                }
+            }
+            EVENT_OBJECT_LOCATIONCHANGE => {
+                if self.overlay_target_pid == 0 {
+                    return;
+                }
+                let pid = target_overlay::window_pid(hwnd);
+                if pid != self.overlay_target_pid || hwnd != self.overlay_target_hwnd {
+                    return;
+                }
+                let fg = unsafe { win32_ext::GetForegroundWindow() };
+                if fg != hwnd && fg != self.widget_hwnd {
+                    self.disarm_overlay_and_hide();
+                    return;
+                }
+                if unsafe { IsIconic(hwnd) } != 0 || unsafe { win32_ext::IsWindowVisible(hwnd) } == 0 {
+                    self.disarm_overlay_and_hide();
+                    return;
+                }
+                let mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+                if self.overlay_target_mon != 0 && mon != self.overlay_target_mon {
+                    self.arm_overlay_stability_timer(hwnd);
+                    return;
+                }
+                if let Some(csr) = target_overlay::client_screen_rect(hwnd) {
+                    let sz = (csr.right - csr.left, csr.bottom - csr.top);
+                    if self.overlay_last_client_size != Some(sz) {
+                        // Any resize resets the 1.5s splash/stability guard
+                        self.arm_overlay_stability_timer(hwnd);
+                        return;
+                    }
+                    if self.overlay_stable_ready && self.overlay_showing {
+                        // Pure move with unchanged size & monitor: reposition immediately
+                        self.update_overlay_position_from_target(hwnd, true);
+                    }
+                } else {
+                    self.disarm_overlay_and_hide();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn on_overlay_stable_timer(&mut self) {
+        if self.widget_hwnd != 0 {
+            unsafe {
+                let _ = KillTimer(self.widget_hwnd, TIMER_OVERLAY_STABLE);
+            }
+        }
+        if !self.settings.overlay_mode_enabled || self.overlay_target_pid == 0 {
+            return;
+        }
+        let target = self.overlay_target_hwnd;
+        let fg = unsafe { win32_ext::GetForegroundWindow() };
+        if target == 0 || fg != target || target_overlay::window_pid(fg) != self.overlay_target_pid {
+            self.disarm_overlay_and_hide();
+            return;
+        }
+        if unsafe { IsIconic(target) } != 0 || unsafe { win32_ext::IsWindowVisible(target) } == 0 {
+            self.disarm_overlay_and_hide();
+            return;
+        }
+        self.overlay_stable_ready = true;
+        self.update_overlay_position_from_target(target, true);
+    }
+
+    // ---- Feature 2: Global Hotkey Summon (Message-Only Window + Conflict Fallback) ----
+
+    fn show_tray_balloon(&self, title: &str, body: &str, warning: bool) {
+        if !self.tray_added || self.widget_hwnd == 0 {
+            return;
+        }
+        unsafe {
+            let mut nid: NOTIFYICONDATAW = zeroed();
+            nid.cb_size = size_of::<NOTIFYICONDATAW>() as u32;
+            nid.hwnd = self.widget_hwnd;
+            nid.u_id = TRAY_ICON_ID;
+            nid.u_flags = NIF_INFO;
+            nid.dw_info_flags = if warning { NIIF_WARNING } else { NIIF_INFO };
+            nid.u_timeout_or_version = 4500;
+            for (i, u) in title.encode_utf16().take(63).enumerate() {
+                nid.sz_info_title[i] = u;
+            }
+            for (i, u) in body.encode_utf16().take(255).enumerate() {
+                nid.sz_info[i] = u;
+            }
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
+        }
+    }
+
+    fn init_hotkey_window(&mut self) {
+        if self.hotkey_hwnd != 0 {
+            return;
+        }
+        let cls = to_wide(HOTKEY_CLASS);
+        let title = to_wide("SearchifyHotkey");
+        let h = unsafe {
+            CreateWindowExW(
+                0,
+                cls.as_ptr(),
+                title.as_ptr(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                HWND_MESSAGE,
+                0,
+                self.hinstance,
+                null_mut(),
+            )
+        };
+        self.hotkey_hwnd = h;
+        let initial = hotkey::HotkeyCombo::parse(&self.settings.hotkey_str).unwrap_or_default();
+        self.register_hotkey_combo(initial, false);
+    }
+
+    fn destroy_hotkey_window(&mut self) {
+        if self.hotkey_hwnd != 0 {
+            unsafe {
+                let _ = UnregisterHotKey(self.hotkey_hwnd, HOTKEY_SUMMON_ID);
+                DestroyWindow(self.hotkey_hwnd);
+            }
+            self.hotkey_hwnd = 0;
+            self.hotkey_registered = false;
+        }
+    }
+
+    fn register_hotkey_combo(&mut self, combo: hotkey::HotkeyCombo, persist_on_ok: bool) -> bool {
+        if self.hotkey_hwnd == 0 {
+            return false;
+        }
+        if hotkey::HotkeyCombo::is_forbidden(combo.mods, combo.vk) {
+            self.hotkey_conflict_msg = format!("{} is reserved by Windows.", combo.format_display());
+            self.show_tray_balloon("Searchify Hotkey Unavailable", &self.hotkey_conflict_msg, true);
+            self.repaint_settings_if_open();
+            return false;
+        }
+        let prev = self.hotkey_active;
+        let had_prev = self.hotkey_registered;
+        unsafe {
+            let _ = UnregisterHotKey(self.hotkey_hwnd, HOTKEY_SUMMON_ID);
+            let ok = RegisterHotKey(self.hotkey_hwnd, HOTKEY_SUMMON_ID, combo.mods | MOD_NOREPEAT, combo.vk) != 0;
+            if ok {
+                self.hotkey_active = combo;
+                self.hotkey_registered = true;
+                self.hotkey_conflict_msg.clear();
+                if persist_on_ok {
+                    self.settings.hotkey_str = combo.format_config();
+                    save_settings(&self.settings);
+                }
+                log_diag(&format!("Registered global hotkey: {}", combo.format_display()));
+                self.repaint_settings_if_open();
+                true
+            } else {
+                // Conflict: restore previous working hotkey and notify user clearly
+                let mut fallback_note = String::new();
+                if had_prev {
+                    let restored = RegisterHotKey(self.hotkey_hwnd, HOTKEY_SUMMON_ID, prev.mods | MOD_NOREPEAT, prev.vk) != 0;
+                    self.hotkey_registered = restored;
+                    if restored {
+                        fallback_note = format!(" Kept {}.", prev.format_display());
+                    }
+                } else {
+                    self.hotkey_registered = false;
+                }
+                let msg = format!("{} is already in use by another app.{}", combo.format_display(), fallback_note);
+                self.hotkey_conflict_msg = msg.clone();
+                log_diag(&format!("Hotkey conflict: {}", msg));
+                self.show_tray_balloon("Searchify Hotkey Conflict", &msg, true);
+                self.repaint_settings_if_open();
+                false
+            }
+        }
+    }
+
+    fn force_focus_window(&self, target: HWND) {
+        if target == 0 {
+            return;
+        }
+        unsafe {
+            let fg = win32_ext::GetForegroundWindow();
+            let my_tid = GetCurrentThreadId();
+            let mut fg_pid = 0u32;
+            let fg_tid = if fg != 0 {
+                win32_ext::GetWindowThreadProcessId(fg, &mut fg_pid)
+            } else {
+                0
+            };
+            if fg_tid != 0 && fg_tid != my_tid {
+                let _ = AttachThreadInput(fg_tid, my_tid, 1);
+                let _ = SetForegroundWindow(target);
+                let _ = SetFocus(target);
+                let _ = AttachThreadInput(fg_tid, my_tid, 0);
+            } else {
+                let _ = SetForegroundWindow(target);
+                let _ = SetFocus(target);
+            }
+        }
+    }
+
+    fn toggle_summon_pill(&mut self) {
+        let visible = self.widget_hwnd != 0 && unsafe { win32_ext::IsWindowVisible(self.widget_hwnd) } != 0;
+        if self.summoned_active && visible {
+            self.dismiss_summon_and_restore_focus();
+        } else {
+            self.summon_pill();
+        }
+    }
+
+    fn summon_pill(&mut self) {
+        if self.widget_hwnd == 0 {
+            return;
+        }
+        let fg = unsafe { win32_ext::GetForegroundWindow() };
+        if fg != 0 && fg != self.widget_hwnd && fg != self.settings_hwnd && fg != self.menu_hwnd {
+            self.prev_foreground_hwnd = fg;
+        }
+        self.summoned_active = true;
+        // Position cleanly: keep inside target client rect if target is active foreground, else saved/screen spot
+        if self.settings.overlay_mode_enabled
+            && self.overlay_target_pid != 0
+            && self.overlay_target_hwnd != 0
+            && fg == self.overlay_target_hwnd
+        {
+            if let Some((x, y, pw, ph, tdpi, _mon, _csr)) = target_overlay::compute_overlay_placement(
+                self.overlay_target_hwnd,
+                self.settings.width,
+                self.settings.height,
+            ) {
+                self.widget_dpi = tdpi;
+                self.overlay_clamped_size = Some((pw, ph));
+                self.overlay_showing = true;
+                self.widget_pos_x = x;
+                self.widget_pos_y = y;
+            }
+        } else if !self.overlay_showing {
+            self.overlay_clamped_size = None;
+            self.init_widget_position();
+        }
+
+        // Select existing text on summon
+        if !self.query.is_empty() {
+            self.sel_anchor = Some(0);
+            self.caret = self.query.len();
+        } else {
+            self.sel_anchor = None;
+            self.caret = 0;
+        }
+        self.update_calc_if_changed();
+        self.set_widget_overlay_style(false);
+        self.widget_focused = true;
+        self.render_widget();
+        unsafe {
+            ShowWindow(self.widget_hwnd, SW_SHOW);
+            let _ = SetWindowPos(
+                self.widget_hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW_FLAG,
+            );
+        }
+        self.force_focus_window(self.widget_hwnd);
+        self.wake_widget_anim();
+    }
+
+    fn dismiss_summon_and_restore_focus(&mut self) {
+        let restore = self.prev_foreground_hwnd;
+        self.prev_foreground_hwnd = 0;
+        self.summoned_active = false;
+        self.widget_focused = false;
+        self.sel_anchor = None;
+        self.clear_search_results(true);
+        if self.settings.overlay_mode_enabled {
+            self.hide_pill_window();
+            if restore != 0 && unsafe { win32_ext::IsWindow(restore) } != 0 {
+                self.force_focus_window(restore);
+            }
+            // If returning to the target window, keep overlay in passive no-activate mode if already stable
+            if restore != 0 && self.overlay_target_pid != 0 && target_overlay::window_pid(restore) == self.overlay_target_pid {
+                if self.overlay_stable_ready {
+                    self.update_overlay_position_from_target(restore, true);
+                } else {
+                    self.arm_overlay_stability_timer(restore);
+                }
+            }
+        } else {
+            self.hide_pill_window();
+            if restore != 0 && unsafe { win32_ext::IsWindow(restore) } != 0 {
+                self.force_focus_window(restore);
+            }
+        }
+    }
+
+    // ---- Feature 3: Optional Live Quick Calculator (Zero Execution When Off) ----
+
+    fn update_calc_if_changed(&mut self) {
+        if !self.settings.calc_enabled {
+            if !matches!(self.calc_state, calc::CalcState::None) || !self.calc_cached_input.is_empty() {
+                self.calc_state = calc::CalcState::None;
+                self.calc_cached_input.clear();
+                self.calc_copied_until = None;
+            }
+            return;
+        }
+        if self.calc_cached_input == self.query {
+            return;
+        }
+        self.calc_cached_input = self.query.clone();
+        self.calc_copied_until = None;
+        self.calc_state = calc::evaluate(&self.query);
+    }
+
+    fn copy_calc_result(&mut self) -> bool {
+        if !self.settings.calc_enabled {
+            return false;
+        }
+        self.update_calc_if_changed();
+        if let calc::CalcState::Value(val) = self.calc_state.clone() {
+            clipboard_set(self.widget_hwnd, &val);
+            self.calc_copied_until = Some(Instant::now() + Duration::from_millis(1200));
+            if self.widget_hwnd != 0 {
+                unsafe {
+                    let _ = SetTimer(self.widget_hwnd, TIMER_CALC_COPIED, 1200, 0);
+                }
+            }
+            if self.settings.animations_enabled && self.settings.submit_bounce {
+                self.s_bounce.vel = 12.0;
+                self.wake_widget_anim();
+            }
+            self.render_widget();
+            return true;
+        }
+        false
     }
 
     fn arm_sleep_timer(&self) {
@@ -5280,6 +6904,42 @@ impl App {
             self.widget_canvas.icon_clear(cx_btn + cw_btn * 0.5, cy, icon_sz * 0.80, cc, 0.92);
             self.widget_clear_rect = (cx_btn, py, cw_btn, fh);
             right_x = cx_btn - 4.0 * dpi;
+        }
+
+        // Inline live calculator result (or brief "Copied" state) right before return arrow
+        if self.settings.calc_enabled && !self.query.is_empty() {
+            let copied_active = self.calc_copied_until.map(|t| Instant::now() < t).unwrap_or(false);
+            let calc_label: Option<&str> = if copied_active {
+                Some("Copied")
+            } else {
+                match &self.calc_state {
+                    calc::CalcState::Value(v) => Some(v.as_str()),
+                    calc::CalcState::Error(e) => Some(*e),
+                    calc::CalcState::None => None,
+                }
+            };
+            if let Some(lbl) = calc_label {
+                let avail = (right_x - left_x - 32.0 * dpi).max(0.0);
+                let max_calc_w = (avail * 0.48).min(180.0 * dpi);
+                if max_calc_w >= 28.0 * dpi {
+                    let measured = self.widget_canvas.measure_text(self.widget_font, lbl).0 as f32 + 6.0 * dpi;
+                    let draw_w = measured.min(max_calc_w);
+                    let rx = right_x - draw_w;
+                    self.widget_canvas.draw_text_alpha(
+                        rx.round() as i32,
+                        py.round() as i32,
+                        draw_w.round() as i32,
+                        fh.round() as i32,
+                        lbl,
+                        self.widget_font,
+                        hint_col,
+                        eff_idle * 0.92,
+                        0x0002 | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, // DT_RIGHT
+                        &mut self.widget_scratch,
+                    );
+                    right_x = rx - 8.0 * dpi;
+                }
+            }
         }
 
         // Text area rect
@@ -5786,6 +7446,7 @@ impl App {
             self.caret = 0;
             self.sel_anchor = None;
             self.widget_scroll_x = 0.0;
+            self.update_calc_if_changed();
         }
         if self.settings.animations_enabled && self.settings.submit_bounce {
             self.s_bounce.vel = 16.0;
@@ -5806,6 +7467,10 @@ impl App {
                     return;
                 }
             }
+        }
+        // Quick calculator: Enter copies result and keeps bar open
+        if self.copy_calc_result() {
+            return;
         }
         let trimmed = self.query.trim().to_string();
         if trimmed.is_empty() {
@@ -5828,6 +7493,7 @@ impl App {
             self.caret = 0;
             self.sel_anchor = None;
             self.widget_scroll_x = 0.0;
+            self.update_calc_if_changed();
         }
         if self.settings.animations_enabled && self.settings.submit_bounce {
             self.s_bounce.vel = 16.0;
@@ -5886,6 +7552,10 @@ impl App {
         let prev_px = self.settings.pos_x;
         let prev_py = self.settings.pos_y;
         let prev_search_on = self.settings.search_results_enabled;
+        let prev_hotkey = self.settings.hotkey_str.clone();
+        let prev_overlay_on = self.settings.overlay_mode_enabled;
+        let prev_overlay_match = self.settings.overlay_target_match.clone();
+        let prev_calc = self.settings.calc_enabled;
 
         self.settings = new_s;
         if self.settings.high_priority != prev_prio {
@@ -5894,7 +7564,34 @@ impl App {
         if prev_search_on && !self.settings.search_results_enabled {
             self.clear_search_results(true);
         }
-        if self.settings.pos_x != prev_px || self.settings.pos_y != prev_py {
+        if self.settings.calc_enabled != prev_calc {
+            self.calc_cached_input.clear();
+            self.update_calc_if_changed();
+        }
+        if self.settings.hotkey_str != prev_hotkey {
+            if let Some(c) = hotkey::HotkeyCombo::parse(&self.settings.hotkey_str) {
+                self.register_hotkey_combo(c, false);
+            }
+        }
+        if self.settings.overlay_mode_enabled != prev_overlay_on
+            || self.settings.overlay_target_match != prev_overlay_match
+        {
+            self.overlay_target_pid = 0;
+            self.overlay_target_hwnd = 0;
+            self.overlay_logged_hwnd = 0;
+            self.overlay_last_client_size = None;
+            self.overlay_target_mon = 0;
+            if self.settings.overlay_mode_enabled {
+                self.disarm_overlay_and_hide();
+                let fg = unsafe { win32_ext::GetForegroundWindow() };
+                self.sync_foreground_for_overlay(fg);
+            } else {
+                self.overlay_clamped_size = None;
+                self.overlay_showing = false;
+                self.init_widget_position();
+            }
+        }
+        if !self.settings.overlay_mode_enabled && (self.settings.pos_x != prev_px || self.settings.pos_y != prev_py) {
             self.init_widget_position();
         }
         let re_layer = self.settings.window_layer != prev_layer
@@ -5906,10 +7603,13 @@ impl App {
         }
         self.repaint_settings_if_open();
         log_diag(&format!(
-            "Hot-reloaded searchify.cfg (warnings={}, style={}, eff_blur={})",
+            "Hot-reloaded searchify.cfg (warnings={}, style={}, eff_blur={}, overlay={}, hotkey='{}', calc={})",
             warnings.len(),
             self.settings.appearance_style.id(),
             self.settings.effective_blur(),
+            self.settings.overlay_mode_enabled,
+            self.settings.hotkey_str,
+            self.settings.calc_enabled,
         ));
     }
 
@@ -6269,6 +7969,8 @@ unsafe extern "system" fn menu_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                 2 => {
                     with_app(|app| {
                         app.save_widget_position_now();
+                        app.remove_win_event_hooks();
+                        app.destroy_hotkey_window();
                         app.remove_tray_icon();
                         compositor::destroy_blur_hwnd(&mut app.widget_blur_hwnd);
                         compositor::destroy_blur_hwnd(&mut app.menu_blur_hwnd);
@@ -6303,11 +8005,7 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
             match ev {
                 WM_LBUTTONUP => {
                     with_app(|app| {
-                        ShowWindow(app.widget_hwnd, SW_SHOW);
-                        SetForegroundWindow(app.widget_hwnd);
-                        SetFocus(app.widget_hwnd);
-                        app.widget_focused = true;
-                        app.render_widget();
+                        app.summon_pill();
                     });
                 }
                 WM_LBUTTONDBLCLK => {
@@ -6326,6 +8024,8 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                     if let Some((_v, tmp)) = app.updater.take_ready() {
                         if updater::launch_apply_script(&tmp).is_ok() {
                             app.save_widget_position_now();
+                            app.remove_win_event_hooks();
+                            app.destroy_hotkey_window();
                             app.remove_tray_icon();
                             app.close_settings();
                             PostQuitMessage(0);
@@ -6475,13 +8175,49 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
             });
             0
         }
+        WM_MOUSEACTIVATE => {
+            let mut allow_activate = false;
+            with_app(|app| {
+                allow_activate = app.summoned_active || !app.settings.overlay_mode_enabled;
+            });
+            if allow_activate {
+                MA_ACTIVATE
+            } else {
+                MA_NOACTIVATE
+            }
+        }
+        WM_ACTIVATEAPP => {
+            if wparam == 0 {
+                with_app(|app| {
+                    if app.summoned_active {
+                        app.summoned_active = false;
+                        app.prev_foreground_hwnd = 0;
+                        app.widget_focused = false;
+                        app.sel_anchor = None;
+                        app.clear_search_results(true);
+                        if app.settings.overlay_mode_enabled {
+                            app.hide_pill_window();
+                            let fg = unsafe { win32_ext::GetForegroundWindow() };
+                            app.sync_foreground_for_overlay(fg);
+                        } else {
+                            app.hide_pill_window();
+                        }
+                    }
+                });
+            }
+            0
+        }
         WM_LBUTTONDOWN => {
             let (mx, my) = get_mouse_lparam(lparam);
             with_app(|app| {
-                SetForegroundWindow(hwnd);
-                SetFocus(hwnd);
+                // Only activate / take keyboard focus when summoned or not in passive overlay mode
+                let passive_overlay = !app.summoned_active && app.overlay_showing && app.settings.overlay_mode_enabled;
+                if !passive_overlay {
+                    SetForegroundWindow(hwnd);
+                    SetFocus(hwnd);
+                    app.widget_focused = true;
+                }
                 compositor::place_below_owner(app.widget_blur_hwnd, hwnd);
-                app.widget_focused = true;
                 let fx = mx as f32;
                 let fy = my as f32;
                 let mut clicked_result = None;
@@ -6502,6 +8238,7 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                     app.caret = 0;
                     app.sel_anchor = None;
                     app.widget_scroll_x = 0.0;
+                    app.update_calc_if_changed();
                     app.clear_search_results(true);
                     app.render_widget();
                     return;
@@ -6569,10 +8306,25 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
             0
         }
         WM_KILLFOCUS => {
+            let new_focus = wparam as HWND;
             with_app(|app| {
                 app.widget_focused = false;
                 app.sel_anchor = None;
                 app.clear_search_results(true);
+                let focus_left_app = new_focus == 0
+                    || (new_focus != app.widget_hwnd
+                        && new_focus != app.settings_hwnd
+                        && new_focus != app.menu_hwnd);
+                if app.summoned_active && focus_left_app {
+                    app.summoned_active = false;
+                    app.prev_foreground_hwnd = 0;
+                    app.hide_pill_window();
+                    if app.settings.overlay_mode_enabled {
+                        let fg = unsafe { win32_ext::GetForegroundWindow() };
+                        app.sync_foreground_for_overlay(fg);
+                    }
+                    return;
+                }
                 app.wake_widget_anim();
                 app.render_widget();
             });
@@ -6609,6 +8361,7 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                                     let s = app.query[a..b].to_string();
                                     clipboard_set(hwnd, &s);
                                     app.delete_selection();
+                                    app.update_calc_if_changed();
                                     app.schedule_search_debounce();
                                     app.render_widget();
                                 }
@@ -6621,6 +8374,7 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                                 app.delete_selection();
                                 app.query.insert_str(app.caret, &clip);
                                 app.caret += clip.len();
+                                app.update_calc_if_changed();
                                 app.trigger_keystroke_effect();
                                 app.schedule_search_debounce();
                                 app.render_widget();
@@ -6636,6 +8390,8 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                         if !app.results.is_empty() {
                             app.clear_search_results(true);
                             app.render_widget();
+                        } else if app.summoned_active {
+                            app.dismiss_summon_and_restore_focus();
                         } else {
                             app.widget_focused = false;
                             app.sel_anchor = None;
@@ -6672,6 +8428,7 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                             app.query.drain(prev..app.caret);
                             app.caret = prev;
                         }
+                        app.update_calc_if_changed();
                         app.trigger_keystroke_effect();
                         app.schedule_search_debounce();
                         app.render_widget();
@@ -6681,6 +8438,7 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                             let next = utf8_next_boundary(&app.query, app.caret);
                             app.query.drain(app.caret..next);
                         }
+                        app.update_calc_if_changed();
                         app.schedule_search_debounce();
                         app.render_widget();
                     }
@@ -6735,6 +8493,7 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                         let s = ch.encode_utf8(&mut buf);
                         app.query.insert_str(app.caret, s);
                         app.caret += s.len();
+                        app.update_calc_if_changed();
                         app.trigger_keystroke_effect();
                         app.schedule_search_debounce();
                         app.render_widget();
@@ -6777,19 +8536,15 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                     KillTimer(hwnd, TIMER_SAVE_POS);
                     with_app(|app| app.save_widget_position_now());
                 }
-                TIMER_WIND_CHECK => {
+                TIMER_OVERLAY_STABLE => {
+                    KillTimer(hwnd, TIMER_OVERLAY_STABLE);
+                    with_app(|app| app.on_overlay_stable_timer());
+                }
+                TIMER_CALC_COPIED => {
+                    KillTimer(hwnd, TIMER_CALC_COPIED);
                     with_app(|app| {
-                        if app.settings.window_layer == WindowLayer::DesktopOnly
-                            && app.settings.keep_visible_win_d
-                            && IsIconic(hwnd) != 0
-                        {
-                            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                            SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                            if app.widget_blur_hwnd != 0 {
-                                ShowWindow(app.widget_blur_hwnd, SW_SHOWNOACTIVATE);
-                                compositor::place_below_owner(app.widget_blur_hwnd, hwnd);
-                            }
-                        }
+                        app.calc_copied_until = None;
+                        app.render_widget();
                     });
                 }
                 TIMER_CONFIG_WATCH => {
@@ -6804,15 +8559,23 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
             0
         }
         WM_DPICHANGED => {
+            let new_dpi = ((wparam >> 16) & 0xFFFF) as f32 / 96.0;
             with_app(|app| {
-                app.widget_dpi = dpi_scale(hwnd);
-                app.render_widget();
+                let d = if new_dpi > 0.5 && new_dpi < 5.0 { new_dpi } else { dpi_scale(hwnd) };
+                app.widget_dpi = d;
+                if app.settings.overlay_mode_enabled && app.overlay_target_hwnd != 0 && app.overlay_showing {
+                    app.update_overlay_position_from_target(app.overlay_target_hwnd, true);
+                } else {
+                    app.render_widget();
+                }
             });
             0
         }
         WM_CLOSE => {
             with_app(|app| {
                 app.save_widget_position_now();
+                app.remove_win_event_hooks();
+                app.destroy_hotkey_window();
                 app.remove_tray_icon();
                 compositor::destroy_blur_hwnd(&mut app.widget_blur_hwnd);
                 compositor::destroy_blur_hwnd(&mut app.menu_blur_hwnd);
@@ -6823,6 +8586,8 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
         }
         WM_DESTROY => {
             with_app(|app| {
+                app.remove_win_event_hooks();
+                app.destroy_hotkey_window();
                 app.remove_tray_icon();
                 compositor::destroy_blur_hwnd(&mut app.widget_blur_hwnd);
                 compositor::destroy_blur_hwnd(&mut app.menu_blur_hwnd);
@@ -6922,6 +8687,7 @@ fn main() {
     register_class(hinst, MENU_CLASS, Some(menu_wndproc), icon_lg, icon_sm);
     register_class(hinst, BLUR_CLASS, Some(compositor::blur_wndproc), 0, 0);
     register_class(hinst, SETTINGS_CLASS, Some(settings_wndproc), icon_lg, icon_sm);
+    register_class(hinst, HOTKEY_CLASS, Some(hotkey::hotkey_wndproc), 0, 0);
 
     APP.with(|cell| {
         *cell.borrow_mut() = Some(app);
@@ -6931,9 +8697,14 @@ fn main() {
     with_app(|app| {
         let cls = to_wide(WIDGET_CLASS);
         let title = to_wide(APP_NAME);
+        let ex_style = if app.settings.overlay_mode_enabled {
+            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST
+        } else {
+            WS_EX_LAYERED | WS_EX_TOOLWINDOW
+        };
         let hwnd = unsafe {
             CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TOOLWINDOW,
+                ex_style,
                 cls.as_ptr(),
                 title.as_ptr(),
                 WS_POPUP,
@@ -6956,23 +8727,35 @@ fn main() {
         }
         app.init_widget_position();
         app.updater.set_hwnd(hwnd);
-        apply_window_layer(
-            hwnd,
-            app.settings.window_layer,
-            app.settings.keep_visible_win_d,
-            app.settings.show_in_taskbar,
-        );
+        if !app.settings.overlay_mode_enabled {
+            apply_window_layer(
+                hwnd,
+                app.settings.window_layer,
+                app.settings.keep_visible_win_d,
+                app.settings.show_in_taskbar,
+            );
+        }
         app.add_tray_icon();
-        app.render_widget();
+        app.init_hotkey_window();
+        app.install_win_event_hooks();
+        if app.settings.overlay_mode_enabled {
+            // Start hidden until the target window is foreground & unresized for >= 1.5s
+            app.set_widget_overlay_style(true);
+            let fg = unsafe { win32_ext::GetForegroundWindow() };
+            app.sync_foreground_for_overlay(fg);
+        } else {
+            app.render_widget();
+            unsafe {
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            }
+        }
         unsafe {
-            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             // Lightweight config hot-reload metadata watcher (0 threads, ~1 stat per 1.2s)
             let _ = SetTimer(hwnd, TIMER_CONFIG_WATCH, 1200, 0);
             if is_post_update {
                 let _ = SetTimer(hwnd, TIMER_UPDATE_OK, 2800, 0);
             }
         }
-        app.sync_wind_timer();
         app.arm_sleep_timer();
 
         if app.settings.auto_update {
@@ -7018,6 +8801,7 @@ const SEARCH_INDEX: &[(&str, &str, SettingsTab)] = &[
     ("Files and folders", "Lazy Windows Search API with local fallback", SettingsTab::SearchEngine),
     ("Windows settings", "Quick-open ms-settings pages and Device Manager", SettingsTab::SearchEngine),
     ("Web suggestions", "Optional autocomplete via native WinHTTP", SettingsTab::SearchEngine),
+    ("Quick calculator", "Live inline math expressions with Enter to copy", SettingsTab::SearchEngine),
     ("Appearance style", "Switch between Classic and Apple-style Liquid Glass", SettingsTab::Appearance),
     ("Liquid Glass", "Translucent layered glass with specular edge highlights", SettingsTab::Appearance),
     ("Background blur", "Independent GPU-compositor blur behind widget and panels", SettingsTab::Appearance),
@@ -7043,6 +8827,8 @@ const SEARCH_INDEX: &[(&str, &str, SettingsTab)] = &[
     ("Enable typing animation", "Wave Pulse, Spark, Caret (may increase CPU and RAM usage in use)", SettingsTab::Animations),
     ("Typing bar position", "Bottom, Top, or full Border", SettingsTab::Animations),
     ("Window layer", "Desktop Only, Normal, or Always On Top", SettingsTab::Position),
+    ("Target window overlay", "Show pill over target game client area after splash guard", SettingsTab::Position),
+    ("Global hotkey", "Configurable system-wide summon shortcut and presets", SettingsTab::Position),
     ("Keep visible on Win+D", "Stay pinned on desktop when minimizing all", SettingsTab::Position),
     ("Lock widget position", "Prevent accidental dragging", SettingsTab::Position),
     ("Remember position", "Save coordinates across restarts", SettingsTab::Position),
@@ -7219,9 +9005,9 @@ impl App {
         self.settings_scroll = 0.0;
         self.settings_hover = None;
         self.settings_reset_confirm = false;
-        self.settings_last_edit_rects = (None, None, None);
+        self.settings_last_edit_rects = (None, None, None, None);
 
-        // Create 3 lightweight native borderless child EDIT controls
+        // Create 4 lightweight native borderless child EDIT controls
         let edit_cls = to_wide("EDIT");
         let empty = to_wide("");
         let make_edit = |id: isize, cue: &str| -> HWND {
@@ -7256,9 +9042,11 @@ impl App {
         self.settings_search_edit = make_edit(ID_EDIT_SEARCH, "Search settings...");
         self.settings_label_edit = make_edit(ID_EDIT_LABEL, "e.g. Search the web...");
         self.settings_url_edit = make_edit(ID_EDIT_ENGINE_URL, "https://example.com/?q={query}");
+        self.settings_target_edit = make_edit(ID_EDIT_TARGET_MATCH, "e.g. OneClient");
         set_edit_text(self.settings_search_edit, &self.settings_search);
         set_edit_text(self.settings_label_edit, &self.settings.custom_label);
         set_edit_text(self.settings_url_edit, &self.settings.custom_engine_url);
+        set_edit_text(self.settings_target_edit, &self.settings.overlay_target_match);
         self.settings_syncing_edits = false;
 
         unsafe {
@@ -7269,6 +9057,7 @@ impl App {
     }
 
     fn close_settings(&mut self) {
+        self.hotkey_capturing = false;
         if self.settings_hwnd != 0 {
             let h = self.settings_hwnd;
             self.settings_hwnd = 0;
@@ -7287,7 +9076,9 @@ impl App {
         self.settings_search_edit = 0;
         self.settings_label_edit = 0;
         self.settings_url_edit = 0;
-        self.settings_last_edit_rects = (None, None, None);
+        self.settings_target_edit = 0;
+        self.settings_last_edit_rects = (None, None, None, None);
+        self.hotkey_capturing = false;
         self.settings_canvas.destroy();
         self.settings_fonts.destroy();
         self.settings_hits.clear();
@@ -7501,6 +9292,31 @@ impl App {
                     ToggleId::BlurEnabled => {
                         self.settings.blur_enabled = !self.settings.blur_enabled;
                     }
+                    ToggleId::OverlayModeEnabled => {
+                        self.settings.overlay_mode_enabled = !self.settings.overlay_mode_enabled;
+                        self.overlay_target_pid = 0;
+                        self.overlay_target_hwnd = 0;
+                        self.overlay_logged_hwnd = 0;
+                        self.overlay_last_client_size = None;
+                        self.overlay_stable_ready = false;
+                        self.overlay_clamped_size = None;
+                        if self.settings.overlay_mode_enabled {
+                            self.set_widget_overlay_style(true);
+                            let fg = unsafe { win32_ext::GetForegroundWindow() };
+                            self.sync_foreground_for_overlay(fg);
+                        } else {
+                            unsafe { KillTimer(self.widget_hwnd, TIMER_OVERLAY_STABLE); }
+                            self.overlay_showing = false;
+                            self.set_widget_overlay_style(false);
+                            self.init_widget_position();
+                            re_layer = true;
+                            unsafe { ShowWindow(self.widget_hwnd, SW_SHOWNOACTIVATE); }
+                        }
+                    }
+                    ToggleId::CalcEnabled => {
+                        self.settings.calc_enabled = !self.settings.calc_enabled;
+                        self.update_calc_if_changed();
+                    }
                 }
                 if apply_startup {
                     let (ok, msg) = win_startup::apply(
@@ -7519,6 +9335,15 @@ impl App {
                 self.settings.engine = e;
                 save_settings(&self.settings);
                 self.render_widget();
+                self.repaint_settings_if_open();
+            }
+            HitKind::SelectHotkeyPreset(idx) => {
+                self.hotkey_capturing = false;
+                if let Some(preset) = hotkey::PRESETS.get(idx) {
+                    if let Some(combo) = hotkey::HotkeyCombo::parse(preset.combo_str) {
+                        self.register_hotkey_combo(combo, true);
+                    }
+                }
                 self.repaint_settings_if_open();
             }
             HitKind::SelectTheme(t) => {
@@ -7651,10 +9476,24 @@ impl App {
                         }
                     }
                 }
+                BtnId::CaptureHotkey => {
+                    self.hotkey_capturing = !self.hotkey_capturing;
+                    if self.hotkey_capturing && self.settings_hwnd != 0 {
+                        unsafe { SetFocus(self.settings_hwnd); }
+                    }
+                    self.repaint_settings_if_open();
+                }
+                BtnId::ResetHotkey => {
+                    self.hotkey_capturing = false;
+                    self.register_hotkey_combo(hotkey::HotkeyCombo::default(), true);
+                    self.repaint_settings_if_open();
+                }
                 BtnId::ApplyUpdateNow => {
                     if let Some((_v, tmp)) = self.updater.take_ready() {
                         if updater::launch_apply_script(&tmp).is_ok() {
                             self.save_widget_position_now();
+                            self.remove_win_event_hooks();
+                            self.destroy_hotkey_window();
                             self.remove_tray_icon();
                             compositor::destroy_blur_hwnd(&mut self.widget_blur_hwnd);
                             compositor::destroy_blur_hwnd(&mut self.menu_blur_hwnd);
@@ -7726,8 +9565,24 @@ impl App {
                         self.settings_syncing_edits = true;
                         set_edit_text(self.settings_label_edit, &self.settings.custom_label);
                         set_edit_text(self.settings_url_edit, &self.settings.custom_engine_url);
+                        set_edit_text(self.settings_target_edit, &self.settings.overlay_target_match);
                         self.settings_syncing_edits = false;
-                        self.apply_widget_config_change(true);
+                        self.hotkey_capturing = false;
+                        self.register_hotkey_combo(hotkey::HotkeyCombo::default(), false);
+                        self.overlay_target_pid = 0;
+                        self.overlay_target_hwnd = 0;
+                        self.overlay_logged_hwnd = 0;
+                        self.overlay_last_client_size = None;
+                        self.overlay_stable_ready = false;
+                        self.overlay_clamped_size = None;
+                        self.update_calc_if_changed();
+                        if self.settings.overlay_mode_enabled {
+                            self.set_widget_overlay_style(true);
+                            let fg = unsafe { win32_ext::GetForegroundWindow() };
+                            self.sync_foreground_for_overlay(fg);
+                        } else {
+                            self.apply_widget_config_change(true);
+                        }
                         self.repaint_settings_if_open();
                     }
                 }
@@ -7772,6 +9627,7 @@ impl App {
         let mut search_edit_rect: Option<(i32, i32, i32, i32)> = None;
         let mut label_edit_rect: Option<(i32, i32, i32, i32)> = None;
         let mut url_edit_rect: Option<(i32, i32, i32, i32)> = None;
+        let mut target_edit_rect: Option<(i32, i32, i32, i32)> = None;
 
         // Background fills
         self.settings_canvas.fill_opaque(CONTENT_BG);
@@ -8361,7 +10217,19 @@ impl App {
                             false
                         );
                     }
-                    y += sr_h + s(24.0);
+                    y += sr_h + s(18.0);
+
+                    section_hdr!("Quick Calculator");
+                    let calc_cy = card_bg!(row_h);
+                    toggle_row!(
+                        calc_cy,
+                        "Quick calculator",
+                        "Live inline math · Enter copies result (zero work when off)",
+                        self.settings.calc_enabled,
+                        ToggleId::CalcEnabled,
+                        false
+                    );
+                    y += row_h + s(24.0);
                 }
 
                 SettingsTab::Appearance => {
@@ -8662,6 +10530,130 @@ impl App {
                 }
 
                 SettingsTab::Position => {
+                    section_hdr!("Target Window Overlay");
+                    let ov_extra = if self.settings.overlay_mode_enabled { s(68.0) } else { 0.0 };
+                    let ov_cy = card_bg!(row_h + ov_extra);
+                    toggle_row!(
+                        ov_cy,
+                        "Show over target window only",
+                        "PID-matched · 1.5 s splash guard · bottom-left client anchor",
+                        self.settings.overlay_mode_enabled,
+                        ToggleId::OverlayModeEnabled,
+                        self.settings.overlay_mode_enabled
+                    );
+                    if self.settings.overlay_mode_enabled && in_view(ov_cy + row_h, ov_extra) {
+                        self.settings_canvas.draw_text_opaque(
+                            (cx0 + s(14.0)) as i32,
+                            (ov_cy + row_h + s(6.0)) as i32,
+                            (max_cw - s(28.0)) as i32,
+                            s(18.0) as i32,
+                            "Initial discovery match (title or process name; tracked by PID after found)",
+                            self.settings_fonts.small,
+                            TEXT_MUTED,
+                            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                        );
+                        let bx = cx0 + s(14.0);
+                        let by = ov_cy + row_h + s(28.0);
+                        let bw = max_cw - s(28.0);
+                        let bh = s(30.0);
+                        self.settings_canvas.fill_round_rect(bx, by, bw, bh, s(7.0), INPUT_BG, 1.0);
+                        self.settings_canvas.stroke_round_rect(bx, by, bw, bh, s(7.0), 1.0, INPUT_BORDER, 1.0);
+                        if by >= top_y && by + bh <= ch as f32 {
+                            target_edit_rect = Some(((bx + s(6.0)) as i32, (by + s(5.0)) as i32, (bw - s(12.0)) as i32, (bh - s(10.0)) as i32));
+                        }
+                    }
+                    y += row_h + ov_extra + s(16.0);
+
+                    section_hdr!("Global Hotkey");
+                    let hk_hdr_h = s(58.0);
+                    let hk_row_h = s(46.0);
+                    let hk_total_h = hk_hdr_h + hk_row_h * hotkey::PRESETS.len() as f32;
+                    let hk_cy = card_bg!(hk_total_h);
+                    if in_view(hk_cy, hk_hdr_h) {
+                        let hk_sub = if !self.hotkey_conflict_msg.is_empty() {
+                            format!("Unavailable: {}", self.hotkey_conflict_msg)
+                        } else if self.hotkey_capturing {
+                            "Press any shortcut now (Esc to cancel · Caps Lock allowed)".to_string()
+                        } else {
+                            "Global summon · toggles pill, focuses & selects text".to_string()
+                        };
+                        let hk_sub_col = if !self.hotkey_conflict_msg.is_empty() {
+                            rgb(255, 190, 92)
+                        } else if self.hotkey_capturing {
+                            accent
+                        } else {
+                            TEXT_MUTED
+                        };
+                        self.settings_canvas.draw_text_opaque(
+                            (cx0 + s(14.0)) as i32,
+                            (hk_cy + s(8.0)) as i32,
+                            (max_cw - s(274.0)).max(80.0) as i32,
+                            s(20.0) as i32,
+                            "Summon shortcut",
+                            self.settings_fonts.body_bold,
+                            TEXT_PRIMARY,
+                            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                        );
+                        self.settings_canvas.draw_text_opaque(
+                            (cx0 + s(14.0)) as i32,
+                            (hk_cy + s(29.0)) as i32,
+                            (max_cw - s(274.0)).max(80.0) as i32,
+                            s(18.0) as i32,
+                            &hk_sub,
+                            self.settings_fonts.small,
+                            hk_sub_col,
+                            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                        );
+                        let cap_lbl = if self.hotkey_capturing {
+                            "Press keys...".to_string()
+                        } else {
+                            self.hotkey_active.format_display()
+                        };
+                        let cap_w = s(134.0);
+                        let rst_w = s(112.0);
+                        let gap = s(8.0);
+                        let rst_x = cx0 + max_cw - s(14.0) - rst_w;
+                        let cap_x = rst_x - gap - cap_w;
+                        let by = hk_cy + s(15.0);
+                        chip_btn!(cap_x, by, cap_w, s(28.0), &cap_lbl, self.hotkey_capturing, HitKind::Button(BtnId::CaptureHotkey));
+                        chip_btn!(rst_x, by, rst_w, s(28.0), "Reset to default", false, HitKind::Button(BtnId::ResetHotkey));
+                        self.settings_canvas.fill_rect(cx0 + s(14.0), hk_cy + hk_hdr_h - 1.0, max_cw - s(28.0), 1.0, DIVIDER_COL, 1.0);
+                    }
+                    let active_cfg = self.hotkey_active.format_config();
+                    for (i, preset) in hotkey::PRESETS.iter().enumerate() {
+                        let ry = hk_cy + hk_hdr_h + hk_row_h * i as f32;
+                        if in_view(ry, hk_row_h) {
+                            let sel = active_cfg.eq_ignore_ascii_case(preset.combo_str);
+                            self.settings_canvas.draw_radio(cx0 + s(22.0), ry + hk_row_h * 0.5, s(7.5), sel, accent);
+                            self.settings_canvas.draw_text_opaque(
+                                (cx0 + s(40.0)) as i32,
+                                (ry + s(5.0)) as i32,
+                                (max_cw - s(54.0)) as i32,
+                                s(19.0) as i32,
+                                preset.label,
+                                self.settings_fonts.body_bold,
+                                TEXT_PRIMARY,
+                                DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                            );
+                            let note_col = if preset.is_warning { rgb(255, 190, 92) } else { TEXT_MUTED };
+                            self.settings_canvas.draw_text_opaque(
+                                (cx0 + s(40.0)) as i32,
+                                (ry + s(23.0)) as i32,
+                                (max_cw - s(54.0)) as i32,
+                                s(17.0) as i32,
+                                preset.note,
+                                self.settings_fonts.small,
+                                note_col,
+                                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                            );
+                            self.settings_hits.push(HitRect::new(cx0, ry, max_cw, hk_row_h, HitKind::SelectHotkeyPreset(i)));
+                            if i + 1 < hotkey::PRESETS.len() {
+                                self.settings_canvas.fill_rect(cx0 + s(40.0), ry + hk_row_h - 1.0, max_cw - s(54.0), 1.0, DIVIDER_COL, 1.0);
+                            }
+                        }
+                    }
+                    y += hk_total_h + s(16.0);
+
                     section_hdr!("Window Layer");
                     let lh = s(50.0);
                     let total_h = lh * 3.0;
@@ -8843,11 +10835,12 @@ impl App {
         }
 
         // Sync native child EDIT positions
-        let (mut p_search, mut p_label, mut p_url) = self.settings_last_edit_rects;
+        let (mut p_search, mut p_label, mut p_url, mut p_target) = self.settings_last_edit_rects;
         self.sync_child_edit(self.settings_search_edit, search_edit_rect, &mut p_search);
         self.sync_child_edit(self.settings_label_edit, label_edit_rect, &mut p_label);
         self.sync_child_edit(self.settings_url_edit, url_edit_rect, &mut p_url);
-        self.settings_last_edit_rects = (p_search, p_label, p_url);
+        self.sync_child_edit(self.settings_target_edit, target_edit_rect, &mut p_target);
+        self.settings_last_edit_rects = (p_search, p_label, p_url, p_target);
 
         unsafe {
             BitBlt(hdc_dst, 0, 0, cw, ch, self.settings_canvas.hdc, 0, 0, SRCCOPY);
@@ -9091,11 +11084,63 @@ unsafe extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM,
                             app.settings.custom_engine_url = get_edit_text(app.settings_url_edit);
                             save_settings(&app.settings);
                         }
+                        ID_EDIT_TARGET_MATCH => {
+                            app.settings.overlay_target_match = get_edit_text(app.settings_target_edit);
+                            app.overlay_target_pid = 0;
+                            app.overlay_target_hwnd = 0;
+                            app.overlay_logged_hwnd = 0;
+                            app.overlay_last_client_size = None;
+                            app.overlay_stable_ready = false;
+                            save_settings(&app.settings);
+                            if app.settings.overlay_mode_enabled {
+                                let fg = unsafe { win32_ext::GetForegroundWindow() };
+                                app.sync_foreground_for_overlay(fg);
+                            }
+                        }
                         _ => {}
                     }
                 });
             }
             0
+        }
+        WM_KEYDOWN | WM_SYSKEYDOWN => {
+            let mut handled = false;
+            let vk = wparam as u32;
+            with_app(|app| {
+                if !app.hotkey_capturing {
+                    return;
+                }
+                handled = true;
+                if vk == VK_ESCAPE as u32 {
+                    app.hotkey_capturing = false;
+                    app.repaint_settings_if_open();
+                    return;
+                }
+                if hotkey::is_modifier_vk(vk) {
+                    return;
+                }
+                let mods = hotkey::current_mods();
+                // Allow standalone Caps Lock and F1..F24; otherwise require at least one modifier
+                let standalone_ok = vk == VK_CAPITAL || (0x70..=0x87).contains(&vk);
+                if mods == 0 && !standalone_ok {
+                    return;
+                }
+                if hotkey::HotkeyCombo::is_forbidden(mods, vk) {
+                    app.hotkey_conflict_msg = "That shortcut is reserved by Windows.".to_string();
+                    app.hotkey_capturing = false;
+                    app.repaint_settings_if_open();
+                    return;
+                }
+                let combo = hotkey::HotkeyCombo { mods, vk };
+                app.hotkey_capturing = false;
+                app.register_hotkey_combo(combo, true);
+                app.repaint_settings_if_open();
+            });
+            if handled {
+                0
+            } else {
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
         }
         WM_MOUSEWHEEL => {
             let delta = ((wparam >> 16) & 0xFFFF) as i16 as f32;
@@ -9168,6 +11213,10 @@ unsafe extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM,
                 let fx = mx as f32;
                 let fy = my as f32;
                 if let Some(hit) = app.settings_hits.iter().rev().find(|h| h.contains(fx, fy)).copied() {
+                    if app.hotkey_capturing && hit.kind != HitKind::Button(BtnId::CaptureHotkey) {
+                        app.hotkey_capturing = false;
+                        app.repaint_settings_if_open();
+                    }
                     if let HitKind::Slider(sid) = hit.kind {
                         let t = ((fx - hit.track_x) / hit.track_w.max(1.0)).clamp(0.0, 1.0);
                         slider_set_norm(&mut app.settings, sid, t);
@@ -9178,6 +11227,9 @@ unsafe extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM,
                     } else {
                         action = hit.kind;
                     }
+                } else if app.hotkey_capturing {
+                    app.hotkey_capturing = false;
+                    app.repaint_settings_if_open();
                 }
             });
             if action != HitKind::None {
