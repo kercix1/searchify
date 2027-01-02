@@ -53,7 +53,6 @@ const TIMER_PREVIEW_ANIM: usize = 5;
 const TIMER_SEARCH_DEBOUNCE: usize = 6;
 const TIMER_CONFIG_WATCH: usize = 7;
 const TIMER_UPDATE_OK: usize = 8;
-const TIMER_OVERLAY_STABLE: usize = 9;
 const TIMER_CALC_COPIED: usize = 10;
 
 // Dark settings palette (exact preserved theme)
@@ -347,9 +346,12 @@ mod win32 {
     pub const WM_MOUSELEAVE: u32 = 0x02A3;
     pub const WM_DPICHANGED: u32 = 0x02E0;
     pub const WM_HOTKEY: u32 = 0x0312;
+    pub const WM_DISPLAYCHANGE: u32 = 0x007E;
     pub const WM_GETTEXTLENGTH: u32 = 0x000E;
     pub const WM_GETTEXT: u32 = 0x000D;
     pub const WM_SETTEXT: u32 = 0x000C;
+
+    pub const SPI_GETWORKAREA: u32 = 0x0030;
 
     pub const MOD_ALT: u32 = 0x0001;
     pub const MOD_CONTROL: u32 = 0x0002;
@@ -358,16 +360,10 @@ mod win32 {
     pub const MOD_NOREPEAT: u32 = 0x4000;
 
     pub const EVENT_SYSTEM_FOREGROUND: u32 = 0x0003;
-    pub const EVENT_OBJECT_DESTROY: u32 = 0x8001;
-    pub const EVENT_OBJECT_SHOW: u32 = 0x8002;
-    pub const EVENT_OBJECT_HIDE: u32 = 0x8003;
-    pub const EVENT_OBJECT_LOCATIONCHANGE: u32 = 0x800B;
     pub const WINEVENT_OUTOFCONTEXT: u32 = 0x0000;
     pub const WINEVENT_SKIPOWNPROCESS: u32 = 0x0002;
     pub const OBJID_WINDOW: i32 = 0;
     pub const CHILDID_SELF: i32 = 0;
-    pub const MONITOR_DEFAULTTONEAREST: u32 = 2;
-    pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 
     pub type WINEVENTPROC = Option<
         unsafe extern "system" fn(
@@ -551,9 +547,8 @@ mod win32 {
         pub fn IsIconic(hwnd: HWND) -> i32;
         pub fn IsZoomed(hwnd: HWND) -> i32;
         pub fn GetCursorPos(lppoint: *mut POINT) -> i32;
-        pub fn ClientToScreen(hwnd: HWND, lppoint: *mut POINT) -> i32;
         pub fn ScreenToClient(hwnd: HWND, lppoint: *mut POINT) -> i32;
-        pub fn MonitorFromWindow(hwnd: HWND, dwflags: u32) -> isize;
+        pub fn SystemParametersInfoW(ui_action: u32, ui_param: u32, pv_param: *mut c_void, f_win_ini: u32) -> i32;
         pub fn RegisterHotKey(hwnd: HWND, id: i32, fsmodifiers: u32, vk: u32) -> i32;
         pub fn UnregisterHotKey(hwnd: HWND, id: i32) -> i32;
         pub fn SetWinEventHook(
@@ -654,14 +649,6 @@ mod win32 {
         pub fn GetProcAddress(hmodule: isize, lpprocname: *const u8) -> usize;
         pub fn GetCurrentProcess() -> HANDLE;
         pub fn GetCurrentThreadId() -> u32;
-        pub fn OpenProcess(dw_desired_access: u32, b_inherit_handle: i32, dw_process_id: u32) -> HANDLE;
-        pub fn CloseHandle(hobject: HANDLE) -> i32;
-        pub fn QueryFullProcessImageNameW(
-            hprocess: HANDLE,
-            dwflags: u32,
-            lpexename: *mut u16,
-            lpdwsize: *mut u32,
-        ) -> i32;
         pub fn SetPriorityClass(hprocess: HANDLE, dwpriorityclass: u32) -> i32;
         pub fn SetProcessWorkingSetSize(hprocess: HANDLE, dwmin: usize, dwmax: usize) -> i32;
         pub fn GlobalAlloc(uflags: u32, dwbytes: usize) -> HANDLE;
@@ -2081,188 +2068,62 @@ mod calc {
     }
 }
 
-// ---------- Feature 1: Target Window Overlay (SetWinEventHook + PID Match + Client Rect) ----------
+// ---------- Desktop Layer Positioning & Win+D Foreground Hook ----------
 
-mod target_overlay {
+mod desktop_layer {
     use super::*;
 
-    pub const SPLASH_STABLE_MS: u32 = 1500;
-    pub const CLIENT_MARGIN_LOGICAL: f32 = 16.0;
+    pub const WORK_AREA_MARGIN_LOGICAL: f32 = 16.0;
 
-    pub fn window_title(hwnd: HWND) -> String {
-        if hwnd == 0 {
-            return String::new();
-        }
-        unsafe {
-            let len = GetWindowTextLengthW(hwnd);
-            if len <= 0 {
-                return String::new();
-            }
-            let cap = (len as usize).min(256);
-            let mut buf = vec![0u16; cap + 1];
-            let got = GetWindowTextW(hwnd, buf.as_mut_ptr(), (cap + 1) as i32);
-            if got <= 0 {
-                return String::new();
-            }
-            String::from_utf16_lossy(&buf[..got as usize])
-        }
-    }
-
-    pub fn process_basename(pid: u32) -> Option<String> {
-        if pid == 0 {
-            return None;
-        }
-        unsafe {
-            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if h == 0 {
-                return None;
-            }
-            let mut buf = [0u16; 512];
-            let mut sz = buf.len() as u32;
-            let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut sz);
-            CloseHandle(h);
-            if ok == 0 || sz == 0 {
-                return None;
-            }
-            let full = String::from_utf16_lossy(&buf[..sz as usize]);
-            full.rsplit(['\\', '/']).next().map(|s| s.to_string())
-        }
-    }
-
-    pub fn window_pid(hwnd: HWND) -> u32 {
-        if hwnd == 0 {
-            return 0;
-        }
-        let mut pid = 0u32;
-        unsafe {
-            win32_ext::GetWindowThreadProcessId(hwnd, &mut pid);
-        }
-        pid
-    }
-
-    /// Initial discovery match only — once a PID is captured, matching uses PID exclusively.
-    pub fn matches_discovery(hwnd: HWND, pid: u32, needle: &str) -> bool {
-        let q = needle.trim().to_ascii_lowercase();
-        if q.is_empty() || hwnd == 0 || pid == 0 {
-            return false;
-        }
-        if let Some(exe) = process_basename(pid) {
-            if exe.to_ascii_lowercase().contains(&q) {
-                return true;
-            }
-        }
-        let title = window_title(hwnd);
-        title.to_ascii_lowercase().contains(&q)
-    }
-
-    pub fn client_screen_rect(hwnd: HWND) -> Option<RECT> {
-        if hwnd == 0 || unsafe { win32_ext::IsWindow(hwnd) } == 0 {
-            return None;
-        }
-        let mut cr = RECT::default();
-        let mut origin = POINT { x: 0, y: 0 };
-        unsafe {
-            if GetClientRect(hwnd, &mut cr) == 0 {
-                return None;
-            }
-            if ClientToScreen(hwnd, &mut origin) == 0 {
-                return None;
-            }
-        }
-        Some(RECT {
-            left: origin.x,
-            top: origin.y,
-            right: origin.x + (cr.right - cr.left),
-            bottom: origin.y + (cr.bottom - cr.top),
-        })
-    }
-
-    pub fn extended_frame_bounds(hwnd: HWND) -> (i32, RECT) {
+    /// Primary monitor work area in physical pixels (excludes taskbar).
+    pub fn primary_work_area() -> RECT {
         let mut rc = RECT::default();
-        let hr = unsafe {
-            DwmGetWindowAttribute(
-                hwnd,
-                DWMWA_EXTENDED_FRAME_BOUNDS,
+        let ok = unsafe {
+            SystemParametersInfoW(
+                SPI_GETWORKAREA,
+                0,
                 &mut rc as *mut RECT as *mut c_void,
-                size_of::<RECT>() as u32,
+                0,
             )
         };
-        (hr, rc)
-    }
-
-    /// Logs GetClientRect, ClientToScreen, GetWindowRect, and DWMWA_EXTENDED_FRAME_BOUNDS once per target HWND.
-    pub fn log_target_geometry_once(hwnd: HWND, pid: u32) {
-        let mut cr = RECT::default();
-        let mut wr = RECT::default();
-        let mut origin = POINT { x: 0, y: 0 };
-        unsafe {
-            let _ = GetClientRect(hwnd, &mut cr);
-            let _ = ClientToScreen(hwnd, &mut origin);
-            let _ = GetWindowRect(hwnd, &mut wr);
-        }
-        let (hr_ext, ext) = extended_frame_bounds(hwnd);
-        let dpi = unsafe { GetDpiForWindow(hwnd) };
-        let title = window_title(hwnd);
-        log_diag(&format!(
-            "Overlay target geometry (hwnd=0x{:X}, pid={}, dpi={}, title='{}'): \
-GetClientRect=({},{},{},{}) [{}x{}] | ClientToScreen(0,0)=({},{}) | \
-GetWindowRect=({},{},{},{}) [{}x{}] | DWMWA_EXTENDED_FRAME_BOUNDS(hr=0x{:08X})=({},{},{},{}) [{}x{}]",
-            hwnd,
-            pid,
-            dpi,
-            title,
-            cr.left, cr.top, cr.right, cr.bottom, cr.right - cr.left, cr.bottom - cr.top,
-            origin.x, origin.y,
-            wr.left, wr.top, wr.right, wr.bottom, wr.right - wr.left, wr.bottom - wr.top,
-            hr_ext as u32,
-            ext.left, ext.top, ext.right, ext.bottom, ext.right - ext.left, ext.bottom - ext.top,
-        ));
-    }
-
-    /// Compute bottom-left physical-pixel anchor strictly clamped inside the target's client rect.
-    /// Returns (x, y, pw, ph, target_dpi_scale, hmonitor, client_screen_rect).
-    pub fn compute_overlay_placement(
-        target_hwnd: HWND,
-        logical_w: f32,
-        logical_h: f32,
-    ) -> Option<(i32, i32, i32, i32, f32, isize, RECT)> {
-        if target_hwnd == 0 {
-            return None;
-        }
-        unsafe {
-            if win32_ext::IsWindow(target_hwnd) == 0
-                || IsIconic(target_hwnd) != 0
-                || win32_ext::IsWindowVisible(target_hwnd) == 0
-            {
-                return None;
+        if ok != 0 && rc.right > rc.left && rc.bottom > rc.top {
+            rc
+        } else {
+            let (sw, sh) = primary_screen_size();
+            RECT {
+                left: 0,
+                top: 0,
+                right: sw,
+                bottom: sh,
             }
         }
-        let csr = client_screen_rect(target_hwnd)?;
-        let cw = csr.right - csr.left;
-        let ch = csr.bottom - csr.top;
-        if cw < 80 || ch < 48 {
-            return None;
-        }
-        let tdpi = dpi_scale(target_hwnd);
-        let mon = unsafe { MonitorFromWindow(target_hwnd, MONITOR_DEFAULTTONEAREST) };
-
-        let mut margin = (CLIENT_MARGIN_LOGICAL * tdpi).round() as i32;
-        margin = margin.min((cw / 16).max(4)).min((ch / 16).max(4));
-        let max_pw = (cw - margin * 2).max(120).min(cw);
-        let max_ph = (ch - margin * 2).max(28).min(ch);
-        let pw = ((logical_w * tdpi).round() as i32).clamp(120.min(max_pw), max_pw);
-        let ph = ((logical_h * tdpi).round() as i32).clamp(28.min(max_ph), max_ph);
-
-        // Anchor bottom-left inside client rect (never overlaps centered Realms button)
-        let raw_x = csr.left + margin;
-        let raw_y = csr.bottom - margin - ph;
-        let x = raw_x.clamp(csr.left, (csr.right - pw).max(csr.left));
-        let y = raw_y.clamp(csr.top, (csr.bottom - ph).max(csr.top));
-
-        Some((x, y, pw, ph, tdpi, mon, csr))
     }
 
-    pub unsafe extern "system" fn win_event_proc(
+    /// Bottom-left anchor inside the primary monitor's work area with DPI-scaled margin.
+    pub fn bottom_left_work_area_pos(pw: i32, ph: i32, dpi: f32) -> (i32, i32) {
+        let wa = primary_work_area();
+        let margin = (WORK_AREA_MARGIN_LOGICAL * dpi).round().max(0.0) as i32;
+        let x = (wa.left + margin).clamp(wa.left, (wa.right - pw).max(wa.left));
+        let y = (wa.bottom - margin - ph).clamp(wa.top, (wa.bottom - ph).max(wa.top));
+        (x, y)
+    }
+
+    pub fn is_desktop_window(hwnd: HWND) -> bool {
+        if hwnd == 0 {
+            return false;
+        }
+        let mut buf = [0u16; 64];
+        let n = unsafe { win32_ext::GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        if n <= 0 {
+            return false;
+        }
+        let cls = String::from_utf16_lossy(&buf[..n as usize]);
+        cls == "Progman" || cls == "WorkerW"
+    }
+
+    /// Out-of-context EVENT_SYSTEM_FOREGROUND callback.
+    /// Returns immediately for every non-desktop window (zero work during normal switching).
+    pub unsafe extern "system" fn fg_event_proc(
         _hook: isize,
         event: u32,
         hwnd: HWND,
@@ -2271,10 +2132,13 @@ GetWindowRect=({},{},{},{}) [{}x{}] | DWMWA_EXTENDED_FRAME_BOUNDS(hr=0x{:08X})=(
         _thread: u32,
         _time: u32,
     ) {
-        if id_object != OBJID_WINDOW || id_child != CHILDID_SELF {
+        if event != EVENT_SYSTEM_FOREGROUND || id_object != OBJID_WINDOW || id_child != CHILDID_SELF {
             return;
         }
-        with_app(|app| app.on_win_event(event, hwnd));
+        if !is_desktop_window(hwnd) {
+            return;
+        }
+        with_app(|app| app.on_desktop_foreground());
     }
 }
 
@@ -2357,11 +2221,8 @@ struct Settings {
     results_settings: bool,
     results_web: bool,
 
-    // Target-window overlay (PID-matched, SetWinEventHook, splash guard, client-rect bottom-left)
-    overlay_mode_enabled: bool,
-    overlay_target_match: String,
-
-    // Global summon hotkey (Ctrl+Alt+Space default)
+    // Optional global summon hotkey (Ctrl+Alt+Space default)
+    hotkey_enabled: bool,
     hotkey_str: String,
 
     // Optional live quick calculator (default on)
@@ -2437,8 +2298,7 @@ impl Default for Settings {
             results_files: true,
             results_settings: true,
             results_web: true,
-            overlay_mode_enabled: true,
-            overlay_target_match: "OneClient".to_string(),
+            hotkey_enabled: true,
             hotkey_str: "Ctrl+Alt+Space".to_string(),
             calc_enabled: true,
         }
@@ -2755,8 +2615,7 @@ fn apply_kv_validated(s: &mut Settings, k: &str, v: &str, line_no: usize, warnin
         "results_files" => parse_b!(s.results_files),
         "results_settings" => parse_b!(s.results_settings),
         "results_web" => parse_b!(s.results_web),
-        "overlay_mode_enabled" => parse_b!(s.overlay_mode_enabled),
-        "overlay_target_match" => s.overlay_target_match = v.replace(['\r', '\n'], "").trim().to_string(),
+        "hotkey_enabled" => parse_b!(s.hotkey_enabled),
         "hotkey" => {
             let clean = vt.replace(['\r', '\n'], "");
             if hotkey::HotkeyCombo::parse(&clean).is_some() {
@@ -2943,7 +2802,7 @@ sleep_when_idle={}\nsleep_after_secs={}\n\
 clear_after_search={}\nrefocus_after_search={}\nopen_direct_urls={}\n\
 auto_update={}\nauto_install_updates={}\n\
 search_results_enabled={}\nresults_apps={}\nresults_files={}\nresults_settings={}\nresults_web={}\n\
-overlay_mode_enabled={}\noverlay_target_match={}\nhotkey={}\ncalc_enabled={}\n",
+hotkey_enabled={}\nhotkey={}\ncalc_enabled={}\n",
             s.engine.id(),
             s.custom_engine_url.replace(['\r', '\n'], ""),
             b(s.use_custom_label),
@@ -3010,8 +2869,7 @@ overlay_mode_enabled={}\noverlay_target_match={}\nhotkey={}\ncalc_enabled={}\n",
             b(s.results_files),
             b(s.results_settings),
             b(s.results_web),
-            b(s.overlay_mode_enabled),
-            s.overlay_target_match.replace(['\r', '\n'], ""),
+            b(s.hotkey_enabled),
             s.hotkey_str.replace(['\r', '\n'], ""),
             b(s.calc_enabled),
         ),
@@ -4910,7 +4768,6 @@ const TRAY_ICON_ID: u32 = 1;
 const ID_EDIT_SEARCH: isize = 1001;
 const ID_EDIT_LABEL: isize = 1002;
 const ID_EDIT_ENGINE_URL: isize = 1003;
-const ID_EDIT_TARGET_MATCH: isize = 1004;
 
 const SWP_SHOWWINDOW_FLAG: u32 = 0x0040;
 const WM_ACTIVATEAPP_NONE: usize = 0;
@@ -5519,7 +5376,7 @@ enum ToggleId {
     ResultsSettings,
     ResultsWeb,
     BlurEnabled,
-    OverlayModeEnabled,
+    HotkeyEnabled,
     CalcEnabled,
 }
 
@@ -5765,7 +5622,6 @@ struct App {
     settings_search_edit: HWND,
     settings_label_edit: HWND,
     settings_url_edit: HWND,
-    settings_target_edit: HWND,
     settings_syncing_edits: bool,
     settings_reset_confirm: bool,
     settings_startup_msg: String,
@@ -5777,24 +5633,16 @@ struct App {
     settings_preview_spark: Option<Instant>,
     settings_preview_last_tick: Instant,
     settings_preview_anim_on: bool,
-    settings_last_edit_rects: (Option<(i32, i32, i32, i32)>, Option<(i32, i32, i32, i32)>, Option<(i32, i32, i32, i32)>, Option<(i32, i32, i32, i32)>),
+    settings_last_edit_rects: (Option<(i32, i32, i32, i32)>, Option<(i32, i32, i32, i32)>, Option<(i32, i32, i32, i32)>),
     settings_hover_tab_tip: Option<(SettingsTab, i32, i32)>,
     settings_scrollbar_drag: Option<(i32, f32)>,
     settings_diag_msg: String,
     cfg_hot_reload_warn: usize,
 
-    // Target-window overlay (PID-based, SetWinEventHook, splash guard, physical client rect)
-    overlay_hooks: [isize; 2],
-    overlay_target_pid: u32,
-    overlay_target_hwnd: HWND,
-    overlay_target_mon: isize,
-    overlay_logged_hwnd: HWND,
-    overlay_last_client_size: Option<(i32, i32)>,
-    overlay_stable_ready: bool,
-    overlay_showing: bool,
-    overlay_clamped_size: Option<(i32, i32)>,
+    // Single EVENT_SYSTEM_FOREGROUND hook for Show Desktop ("Progman" / "WorkerW")
+    fg_hook: isize,
 
-    // Global hotkey summon (message-only window)
+    // Optional global hotkey summon (message-only window created only when enabled)
     hotkey_hwnd: HWND,
     hotkey_active: hotkey::HotkeyCombo,
     hotkey_registered: bool,
@@ -5905,7 +5753,6 @@ impl App {
             settings_search_edit: 0,
             settings_label_edit: 0,
             settings_url_edit: 0,
-            settings_target_edit: 0,
             settings_syncing_edits: false,
             settings_reset_confirm: false,
             settings_startup_msg: String::new(),
@@ -5917,20 +5764,12 @@ impl App {
             settings_preview_spark: None,
             settings_preview_last_tick: Instant::now(),
             settings_preview_anim_on: false,
-            settings_last_edit_rects: (None, None, None, None),
+            settings_last_edit_rects: (None, None, None),
             settings_hover_tab_tip: None,
             settings_scrollbar_drag: None,
             settings_diag_msg: String::new(),
             cfg_hot_reload_warn: LAST_CFG_WARNINGS.load(Ordering::Relaxed),
-            overlay_hooks: [0, 0],
-            overlay_target_pid: 0,
-            overlay_target_hwnd: 0,
-            overlay_target_mon: 0,
-            overlay_logged_hwnd: 0,
-            overlay_last_client_size: None,
-            overlay_stable_ready: false,
-            overlay_showing: false,
-            overlay_clamped_size: None,
+            fg_hook: 0,
             hotkey_hwnd: 0,
             hotkey_active: hotkey::HotkeyCombo::default(),
             hotkey_registered: false,
@@ -5949,11 +5788,6 @@ impl App {
     }
 
     fn widget_pill_size_px(&self) -> (i32, i32) {
-        if self.overlay_showing {
-            if let Some((cw, ch)) = self.overlay_clamped_size {
-                return (cw.max(120), ch.max(28));
-            }
-        }
         let w = (self.settings.width * self.widget_dpi).round() as i32;
         let h = (self.settings.height * self.widget_dpi).round() as i32;
         (w.max(160), h.max(28))
@@ -5987,9 +5821,15 @@ impl App {
         }
     }
 
+    fn position_bottom_left_work_area(&mut self) {
+        let (pw, ph) = self.widget_pill_size_px();
+        let (x, y) = desktop_layer::bottom_left_work_area_pos(pw, ph, self.widget_dpi);
+        self.widget_pos_x = x;
+        self.widget_pos_y = y;
+    }
+
     fn init_widget_position(&mut self) {
         let (pw, ph) = self.widget_pill_size_px();
-        let (sw, sh) = primary_screen_size();
         let (x, y) = if self.settings.remember_position {
             if let (Some(rx), Some(ry)) = (self.settings.pos_x, self.settings.pos_y) {
                 let ratio = if self.settings.pos_dpi_scale > 0.1 {
@@ -5999,10 +5839,10 @@ impl App {
                 };
                 ((rx as f32 * ratio).round() as i32, (ry as f32 * ratio).round() as i32)
             } else {
-                ((sw - pw) / 2, (sh as f32 * 0.14).round() as i32)
+                desktop_layer::bottom_left_work_area_pos(pw, ph, self.widget_dpi)
             }
         } else {
-            ((sw - pw) / 2, (sh as f32 * 0.14).round() as i32)
+            desktop_layer::bottom_left_work_area_pos(pw, ph, self.widget_dpi)
         };
         let (cx, cy) = clamp_to_virtual_screen(x, y, pw, ph);
         self.widget_pos_x = cx;
@@ -6027,324 +5867,140 @@ impl App {
     }
 
     fn sync_wind_timer(&self) {
-        // Event-driven via SetWinEventHook (zero polling timer).
+        // Show Desktop guard is handled by a single EVENT_SYSTEM_FOREGROUND hook (zero polling).
     }
 
-    // ---- Feature 1: Event-Driven Target Overlay (SetWinEventHook + PID Match + Splash Guard) ----
+    // ---- Two-State Desktop Layer (State A: HWND_BOTTOM desktop; State B: HWND_TOPMOST summoned) ----
 
-    fn install_win_event_hooks(&mut self) {
-        self.remove_win_event_hooks();
-        let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+    fn install_desktop_fg_hook(&mut self) {
+        self.remove_desktop_fg_hook();
         unsafe {
-            let h1 = SetWinEventHook(
+            self.fg_hook = SetWinEventHook(
                 EVENT_SYSTEM_FOREGROUND,
                 EVENT_SYSTEM_FOREGROUND,
                 0,
-                Some(target_overlay::win_event_proc),
+                Some(desktop_layer::fg_event_proc),
                 0,
                 0,
-                flags,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
             );
-            let h2 = SetWinEventHook(
-                EVENT_OBJECT_DESTROY,
-                EVENT_OBJECT_LOCATIONCHANGE,
-                0,
-                Some(target_overlay::win_event_proc),
-                0,
-                0,
-                flags,
-            );
-            self.overlay_hooks = [h1, h2];
         }
     }
 
-    fn remove_win_event_hooks(&mut self) {
+    fn remove_desktop_fg_hook(&mut self) {
+        if self.fg_hook != 0 {
+            unsafe {
+                let _ = UnhookWinEvent(self.fg_hook);
+            }
+            self.fg_hook = 0;
+        }
+    }
+
+    /// Invoked only when the foreground window becomes "Progman" or "WorkerW" (Show Desktop / Win+D).
+    fn on_desktop_foreground(&mut self) {
+        if self.widget_hwnd == 0 || self.summoned_active {
+            return;
+        }
         unsafe {
-            for slot in &mut self.overlay_hooks {
-                if *slot != 0 {
-                    let _ = UnhookWinEvent(*slot);
-                    *slot = 0;
-                }
+            ShowWindow(self.widget_hwnd, SW_SHOWNOACTIVATE);
+            let _ = SetWindowPos(
+                self.widget_hwnd,
+                HWND_BOTTOM,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+            if self.widget_blur_hwnd != 0 {
+                ShowWindow(self.widget_blur_hwnd, SW_SHOWNOACTIVATE);
+                compositor::place_below_owner(self.widget_blur_hwnd, self.widget_hwnd);
             }
         }
     }
 
-    fn set_widget_overlay_style(&self, no_activate: bool) {
+    fn set_widget_ex_state(&self, topmost: bool, no_activate: bool) {
         if self.widget_hwnd == 0 {
             return;
         }
         unsafe {
             let mut ex = get_window_long_ptr(self.widget_hwnd, GWL_EXSTYLE) as u32;
-            ex |= WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+            ex |= WS_EX_LAYERED | WS_EX_TOOLWINDOW;
             ex &= !WS_EX_APPWINDOW;
+            if topmost {
+                ex |= WS_EX_TOPMOST;
+            } else {
+                ex &= !WS_EX_TOPMOST;
+            }
             if no_activate {
                 ex |= WS_EX_NOACTIVATE;
             } else {
                 ex &= !WS_EX_NOACTIVATE;
             }
             set_window_long_ptr(self.widget_hwnd, GWL_EXSTYLE, ex as isize);
-            let _ = SetWindowPos(
-                self.widget_hwnd,
-                HWND_TOPMOST,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-            );
+            set_window_long_ptr(self.widget_hwnd, GWLP_HWNDPARENT, 0);
         }
     }
 
-    fn hide_pill_window(&mut self) {
-        if self.widget_hwnd != 0 {
-            unsafe {
-                let _ = KillTimer(self.widget_hwnd, TIMER_OVERLAY_STABLE);
-                ShowWindow(self.widget_hwnd, SW_HIDE);
-            }
+    /// Transition into State A (desktop layer: WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED, HWND_BOTTOM).
+    fn enter_desktop_state(&mut self, update_pos: bool) {
+        if self.widget_hwnd == 0 {
+            return;
         }
-        compositor::destroy_blur_hwnd(&mut self.widget_blur_hwnd);
-        self.widget_blur_key = (false, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-        self.overlay_showing = false;
+        self.summoned_active = false;
         self.widget_focused = false;
-        self.widget_hovered = false;
         self.sel_anchor = None;
         self.clear_search_results(true);
-        self.stop_widget_anim();
-        if self.settings_hwnd == 0 {
-            trim_ram();
+        self.set_widget_ex_state(false, true);
+        let pad = self.widget_glow_pad();
+        let mut flags = SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW_FLAG | SWP_FRAMECHANGED;
+        if !update_pos {
+            flags |= SWP_NOMOVE;
+        }
+        unsafe {
+            let _ = SetWindowPos(
+                self.widget_hwnd,
+                HWND_BOTTOM,
+                self.widget_pos_x - pad,
+                self.widget_pos_y - pad,
+                0,
+                0,
+                flags,
+            );
+        }
+        self.render_widget();
+        if self.widget_blur_hwnd != 0 {
+            compositor::place_below_owner(self.widget_blur_hwnd, self.widget_hwnd);
+        }
+        self.wake_widget_anim();
+        self.arm_sleep_timer();
+    }
+
+    fn apply_work_area_relayout(&mut self) {
+        self.position_bottom_left_work_area();
+        self.render_widget();
+        if self.widget_hwnd == 0 {
+            return;
+        }
+        let pad = self.widget_glow_pad();
+        let z_after = if self.summoned_active { HWND_TOPMOST } else { HWND_BOTTOM };
+        unsafe {
+            let _ = SetWindowPos(
+                self.widget_hwnd,
+                z_after,
+                self.widget_pos_x - pad,
+                self.widget_pos_y - pad,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+        if self.widget_blur_hwnd != 0 {
+            compositor::place_below_owner(self.widget_blur_hwnd, self.widget_hwnd);
         }
     }
 
-    fn disarm_overlay_and_hide(&mut self) {
-        self.overlay_stable_ready = false;
-        if self.widget_hwnd != 0 {
-            unsafe {
-                let _ = KillTimer(self.widget_hwnd, TIMER_OVERLAY_STABLE);
-            }
-        }
-        if !self.summoned_active {
-            self.hide_pill_window();
-        }
-    }
-
-    fn arm_overlay_stability_timer(&mut self, hwnd: HWND) {
-        self.overlay_stable_ready = false;
-        self.overlay_target_hwnd = hwnd;
-        if let Some(csr) = target_overlay::client_screen_rect(hwnd) {
-            self.overlay_last_client_size = Some((csr.right - csr.left, csr.bottom - csr.top));
-            self.overlay_target_mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
-        } else {
-            self.overlay_last_client_size = None;
-            self.overlay_target_mon = 0;
-        }
-        if !self.summoned_active && self.overlay_showing {
-            self.hide_pill_window();
-        }
-        if self.widget_hwnd != 0 {
-            unsafe {
-                let _ = SetTimer(self.widget_hwnd, TIMER_OVERLAY_STABLE, target_overlay::SPLASH_STABLE_MS, 0);
-            }
-        }
-    }
-
-    fn update_overlay_position_from_target(&mut self, target_hwnd: HWND, show_now: bool) {
-        let Some((x, y, pw, ph, tdpi, mon, csr)) = target_overlay::compute_overlay_placement(
-            target_hwnd,
-            self.settings.width,
-            self.settings.height,
-        ) else {
-            self.disarm_overlay_and_hide();
-            return;
-        };
-        if self.overlay_target_mon != 0 && mon != self.overlay_target_mon {
-            // Target moved to another monitor: hide immediately and require fresh stability delay
-            self.arm_overlay_stability_timer(target_hwnd);
-            return;
-        }
-        self.overlay_target_mon = mon;
-        self.overlay_last_client_size = Some((csr.right - csr.left, csr.bottom - csr.top));
-        self.widget_dpi = tdpi;
-        self.overlay_clamped_size = Some((pw, ph));
-        self.widget_pos_x = x;
-        self.widget_pos_y = y;
-
-        if show_now || self.overlay_showing {
-            self.overlay_showing = true;
-            if !self.summoned_active {
-                self.set_widget_overlay_style(true);
-            }
-            self.render_widget();
-            unsafe {
-                ShowWindow(self.widget_hwnd, SW_SHOWNOACTIVATE);
-                let _ = SetWindowPos(
-                    self.widget_hwnd,
-                    HWND_TOPMOST,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                );
-            }
-        }
-    }
-
-    fn sync_foreground_for_overlay(&mut self, fg: HWND) {
-        if !self.settings.overlay_mode_enabled {
-            return;
-        }
-        if fg == 0 || fg == self.widget_hwnd || fg == self.settings_hwnd || fg == self.menu_hwnd {
-            return;
-        }
-        let pid = target_overlay::window_pid(fg);
-        if pid == 0 {
-            self.disarm_overlay_and_hide();
-            return;
-        }
-        if self.overlay_target_pid == 0 {
-            if target_overlay::matches_discovery(fg, pid, &self.settings.overlay_target_match) {
-                self.overlay_target_pid = pid;
-                self.overlay_target_hwnd = fg;
-                if self.overlay_logged_hwnd != fg {
-                    self.overlay_logged_hwnd = fg;
-                    target_overlay::log_target_geometry_once(fg, pid);
-                }
-                self.arm_overlay_stability_timer(fg);
-            } else {
-                self.disarm_overlay_and_hide();
-            }
-        } else if pid == self.overlay_target_pid {
-            // Strictly match by PID once discovered
-            if self.overlay_logged_hwnd != fg {
-                self.overlay_logged_hwnd = fg;
-                target_overlay::log_target_geometry_once(fg, pid);
-            }
-            if fg != self.overlay_target_hwnd || !self.overlay_stable_ready {
-                self.arm_overlay_stability_timer(fg);
-            }
-        } else {
-            self.disarm_overlay_and_hide();
-        }
-    }
-
-    fn on_win_event(&mut self, event: u32, hwnd: HWND) {
-        if hwnd == 0 || hwnd == self.widget_hwnd || hwnd == self.menu_hwnd || hwnd == self.settings_hwnd {
-            return;
-        }
-        // Keep DesktopOnly Win+D guard event-driven (replaces 3s TIMER_WIND_CHECK poll)
-        if !self.settings.overlay_mode_enabled && !self.summoned_active {
-            if event == EVENT_SYSTEM_FOREGROUND
-                && self.settings.window_layer == WindowLayer::DesktopOnly
-                && self.settings.keep_visible_win_d
-                && self.widget_hwnd != 0
-                && unsafe { IsIconic(self.widget_hwnd) } != 0
-            {
-                unsafe {
-                    ShowWindow(self.widget_hwnd, SW_SHOWNOACTIVATE);
-                    SetWindowPos(self.widget_hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                    if self.widget_blur_hwnd != 0 {
-                        ShowWindow(self.widget_blur_hwnd, SW_SHOWNOACTIVATE);
-                        compositor::place_below_owner(self.widget_blur_hwnd, self.widget_hwnd);
-                    }
-                }
-            }
-            return;
-        }
-        if !self.settings.overlay_mode_enabled {
-            return;
-        }
-        match event {
-            EVENT_SYSTEM_FOREGROUND => {
-                self.sync_foreground_for_overlay(hwnd);
-            }
-            EVENT_OBJECT_DESTROY => {
-                if hwnd == self.overlay_target_hwnd {
-                    self.overlay_target_pid = 0;
-                    self.overlay_target_hwnd = 0;
-                    self.overlay_logged_hwnd = 0;
-                    self.overlay_last_client_size = None;
-                    self.overlay_target_mon = 0;
-                    self.disarm_overlay_and_hide();
-                }
-            }
-            EVENT_OBJECT_HIDE => {
-                let pid = target_overlay::window_pid(hwnd);
-                if self.overlay_target_pid != 0 && pid == self.overlay_target_pid && hwnd == self.overlay_target_hwnd {
-                    self.disarm_overlay_and_hide();
-                }
-            }
-            EVENT_OBJECT_SHOW => {
-                let pid = target_overlay::window_pid(hwnd);
-                let fg = unsafe { win32_ext::GetForegroundWindow() };
-                if self.overlay_target_pid != 0 && pid == self.overlay_target_pid && hwnd == fg {
-                    self.arm_overlay_stability_timer(hwnd);
-                }
-            }
-            EVENT_OBJECT_LOCATIONCHANGE => {
-                if self.overlay_target_pid == 0 {
-                    return;
-                }
-                let pid = target_overlay::window_pid(hwnd);
-                if pid != self.overlay_target_pid || hwnd != self.overlay_target_hwnd {
-                    return;
-                }
-                let fg = unsafe { win32_ext::GetForegroundWindow() };
-                if fg != hwnd && fg != self.widget_hwnd {
-                    self.disarm_overlay_and_hide();
-                    return;
-                }
-                if unsafe { IsIconic(hwnd) } != 0 || unsafe { win32_ext::IsWindowVisible(hwnd) } == 0 {
-                    self.disarm_overlay_and_hide();
-                    return;
-                }
-                let mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
-                if self.overlay_target_mon != 0 && mon != self.overlay_target_mon {
-                    self.arm_overlay_stability_timer(hwnd);
-                    return;
-                }
-                if let Some(csr) = target_overlay::client_screen_rect(hwnd) {
-                    let sz = (csr.right - csr.left, csr.bottom - csr.top);
-                    if self.overlay_last_client_size != Some(sz) {
-                        // Any resize resets the 1.5s splash/stability guard
-                        self.arm_overlay_stability_timer(hwnd);
-                        return;
-                    }
-                    if self.overlay_stable_ready && self.overlay_showing {
-                        // Pure move with unchanged size & monitor: reposition immediately
-                        self.update_overlay_position_from_target(hwnd, true);
-                    }
-                } else {
-                    self.disarm_overlay_and_hide();
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn on_overlay_stable_timer(&mut self) {
-        if self.widget_hwnd != 0 {
-            unsafe {
-                let _ = KillTimer(self.widget_hwnd, TIMER_OVERLAY_STABLE);
-            }
-        }
-        if !self.settings.overlay_mode_enabled || self.overlay_target_pid == 0 {
-            return;
-        }
-        let target = self.overlay_target_hwnd;
-        let fg = unsafe { win32_ext::GetForegroundWindow() };
-        if target == 0 || fg != target || target_overlay::window_pid(fg) != self.overlay_target_pid {
-            self.disarm_overlay_and_hide();
-            return;
-        }
-        if unsafe { IsIconic(target) } != 0 || unsafe { win32_ext::IsWindowVisible(target) } == 0 {
-            self.disarm_overlay_and_hide();
-            return;
-        }
-        self.overlay_stable_ready = true;
-        self.update_overlay_position_from_target(target, true);
-    }
-
-    // ---- Feature 2: Global Hotkey Summon (Message-Only Window + Conflict Fallback) ----
+    // ---- Optional Global Hotkey Summon (Message-Only Window Created Only When Enabled) ----
 
     fn show_tray_balloon(&self, title: &str, body: &str, warning: bool) {
         if !self.tray_added || self.widget_hwnd == 0 {
@@ -6369,6 +6025,14 @@ impl App {
     }
 
     fn init_hotkey_window(&mut self) {
+        if !self.settings.hotkey_enabled {
+            self.destroy_hotkey_window();
+            self.hotkey_conflict_msg.clear();
+            if let Some(c) = hotkey::HotkeyCombo::parse(&self.settings.hotkey_str) {
+                self.hotkey_active = c;
+            }
+            return;
+        }
         if self.hotkey_hwnd != 0 {
             return;
         }
@@ -6407,6 +6071,21 @@ impl App {
     }
 
     fn register_hotkey_combo(&mut self, combo: hotkey::HotkeyCombo, persist_on_ok: bool) -> bool {
+        if !self.settings.hotkey_enabled {
+            if hotkey::HotkeyCombo::is_forbidden(combo.mods, combo.vk) {
+                self.hotkey_conflict_msg = format!("{} is reserved by Windows.", combo.format_display());
+                self.repaint_settings_if_open();
+                return false;
+            }
+            self.hotkey_active = combo;
+            self.hotkey_conflict_msg.clear();
+            if persist_on_ok {
+                self.settings.hotkey_str = combo.format_config();
+                save_settings(&self.settings);
+            }
+            self.repaint_settings_if_open();
+            return true;
+        }
         if self.hotkey_hwnd == 0 {
             return false;
         }
@@ -6480,14 +6159,14 @@ impl App {
     }
 
     fn toggle_summon_pill(&mut self) {
-        let visible = self.widget_hwnd != 0 && unsafe { win32_ext::IsWindowVisible(self.widget_hwnd) } != 0;
-        if self.summoned_active && visible {
-            self.dismiss_summon_and_restore_focus();
+        if self.summoned_active {
+            self.dismiss_to_desktop_state(true);
         } else {
             self.summon_pill();
         }
     }
 
+    /// Transition into State B (summoned): raise to HWND_TOPMOST, focus, select existing text.
     fn summon_pill(&mut self) {
         if self.widget_hwnd == 0 {
             return;
@@ -6497,29 +6176,6 @@ impl App {
             self.prev_foreground_hwnd = fg;
         }
         self.summoned_active = true;
-        // Position cleanly: keep inside target client rect if target is active foreground, else saved/screen spot
-        if self.settings.overlay_mode_enabled
-            && self.overlay_target_pid != 0
-            && self.overlay_target_hwnd != 0
-            && fg == self.overlay_target_hwnd
-        {
-            if let Some((x, y, pw, ph, tdpi, _mon, _csr)) = target_overlay::compute_overlay_placement(
-                self.overlay_target_hwnd,
-                self.settings.width,
-                self.settings.height,
-            ) {
-                self.widget_dpi = tdpi;
-                self.overlay_clamped_size = Some((pw, ph));
-                self.overlay_showing = true;
-                self.widget_pos_x = x;
-                self.widget_pos_y = y;
-            }
-        } else if !self.overlay_showing {
-            self.overlay_clamped_size = None;
-            self.init_widget_position();
-        }
-
-        // Select existing text on summon
         if !self.query.is_empty() {
             self.sel_anchor = Some(0);
             self.caret = self.query.len();
@@ -6528,11 +6184,10 @@ impl App {
             self.caret = 0;
         }
         self.update_calc_if_changed();
-        self.set_widget_overlay_style(false);
+        self.set_widget_ex_state(true, false);
         self.widget_focused = true;
         self.render_widget();
         unsafe {
-            ShowWindow(self.widget_hwnd, SW_SHOW);
             let _ = SetWindowPos(
                 self.widget_hwnd,
                 HWND_TOPMOST,
@@ -6540,38 +6195,23 @@ impl App {
                 0,
                 0,
                 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW_FLAG,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW_FLAG | SWP_FRAMECHANGED,
             );
+            if self.widget_blur_hwnd != 0 {
+                compositor::place_below_owner(self.widget_blur_hwnd, self.widget_hwnd);
+            }
         }
         self.force_focus_window(self.widget_hwnd);
         self.wake_widget_anim();
     }
 
-    fn dismiss_summon_and_restore_focus(&mut self) {
+    /// Drop back to State A (HWND_BOTTOM, WS_EX_NOACTIVATE, unfocused); optionally restore prior focus.
+    fn dismiss_to_desktop_state(&mut self, restore_focus: bool) {
         let restore = self.prev_foreground_hwnd;
         self.prev_foreground_hwnd = 0;
-        self.summoned_active = false;
-        self.widget_focused = false;
-        self.sel_anchor = None;
-        self.clear_search_results(true);
-        if self.settings.overlay_mode_enabled {
-            self.hide_pill_window();
-            if restore != 0 && unsafe { win32_ext::IsWindow(restore) } != 0 {
-                self.force_focus_window(restore);
-            }
-            // If returning to the target window, keep overlay in passive no-activate mode if already stable
-            if restore != 0 && self.overlay_target_pid != 0 && target_overlay::window_pid(restore) == self.overlay_target_pid {
-                if self.overlay_stable_ready {
-                    self.update_overlay_position_from_target(restore, true);
-                } else {
-                    self.arm_overlay_stability_timer(restore);
-                }
-            }
-        } else {
-            self.hide_pill_window();
-            if restore != 0 && unsafe { win32_ext::IsWindow(restore) } != 0 {
-                self.force_focus_window(restore);
-            }
+        self.enter_desktop_state(false);
+        if restore_focus && restore != 0 && unsafe { win32_ext::IsWindow(restore) } != 0 {
+            self.force_focus_window(restore);
         }
     }
 
@@ -7317,11 +6957,7 @@ impl App {
         );
         let region_changed = key != self.widget_blur_key;
         self.widget_blur_key = key;
-        let desktop_owner = if self.settings.window_layer == WindowLayer::DesktopOnly && self.settings.keep_visible_win_d {
-            Some(true)
-        } else {
-            Some(false)
-        };
+        let desktop_owner = Some(false);
         compositor::sync_blur_backdrop(
             self.hinstance,
             &mut self.widget_blur_hwnd,
@@ -7508,19 +7144,24 @@ impl App {
 
     fn apply_widget_config_change(&mut self, re_layer: bool) {
         self.settings.clamp_all();
-        if re_layer {
-            apply_window_layer(
-                self.widget_hwnd,
-                self.settings.window_layer,
-                self.settings.keep_visible_win_d,
-                self.settings.show_in_taskbar,
-            );
+        if re_layer && !self.summoned_active {
+            // Preserve two-state desktop layer: HWND_BOTTOM, WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED
+            self.set_widget_ex_state(false, !self.widget_focused);
+            unsafe {
+                let _ = SetWindowPos(
+                    self.widget_hwnd,
+                    HWND_BOTTOM,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
             if self.widget_blur_hwnd != 0 {
-                let keep_win_d = self.settings.window_layer == WindowLayer::DesktopOnly && self.settings.keep_visible_win_d;
-                set_desktop_owner(self.widget_blur_hwnd, keep_win_d);
+                set_desktop_owner(self.widget_blur_hwnd, false);
                 compositor::place_below_owner(self.widget_blur_hwnd, self.widget_hwnd);
             }
-            self.sync_wind_timer();
         }
         self.render_widget();
     }
@@ -7545,16 +7186,12 @@ impl App {
         for w in &warnings {
             log_diag(w);
         }
-        let prev_layer = self.settings.window_layer;
-        let prev_wind = self.settings.keep_visible_win_d;
-        let prev_taskbar = self.settings.show_in_taskbar;
         let prev_prio = self.settings.high_priority;
         let prev_px = self.settings.pos_x;
         let prev_py = self.settings.pos_y;
         let prev_search_on = self.settings.search_results_enabled;
+        let prev_hotkey_on = self.settings.hotkey_enabled;
         let prev_hotkey = self.settings.hotkey_str.clone();
-        let prev_overlay_on = self.settings.overlay_mode_enabled;
-        let prev_overlay_match = self.settings.overlay_target_match.clone();
         let prev_calc = self.settings.calc_enabled;
 
         self.settings = new_s;
@@ -7568,46 +7205,27 @@ impl App {
             self.calc_cached_input.clear();
             self.update_calc_if_changed();
         }
-        if self.settings.hotkey_str != prev_hotkey {
+        if self.settings.hotkey_enabled != prev_hotkey_on {
+            self.init_hotkey_window();
+        } else if self.settings.hotkey_str != prev_hotkey {
             if let Some(c) = hotkey::HotkeyCombo::parse(&self.settings.hotkey_str) {
                 self.register_hotkey_combo(c, false);
             }
         }
-        if self.settings.overlay_mode_enabled != prev_overlay_on
-            || self.settings.overlay_target_match != prev_overlay_match
-        {
-            self.overlay_target_pid = 0;
-            self.overlay_target_hwnd = 0;
-            self.overlay_logged_hwnd = 0;
-            self.overlay_last_client_size = None;
-            self.overlay_target_mon = 0;
-            if self.settings.overlay_mode_enabled {
-                self.disarm_overlay_and_hide();
-                let fg = unsafe { win32_ext::GetForegroundWindow() };
-                self.sync_foreground_for_overlay(fg);
-            } else {
-                self.overlay_clamped_size = None;
-                self.overlay_showing = false;
-                self.init_widget_position();
-            }
-        }
-        if !self.settings.overlay_mode_enabled && (self.settings.pos_x != prev_px || self.settings.pos_y != prev_py) {
+        if self.settings.pos_x != prev_px || self.settings.pos_y != prev_py {
             self.init_widget_position();
         }
-        let re_layer = self.settings.window_layer != prev_layer
-            || self.settings.keep_visible_win_d != prev_wind
-            || self.settings.show_in_taskbar != prev_taskbar;
-        self.apply_widget_config_change(re_layer);
+        self.apply_widget_config_change(false);
         if self.menu_hwnd != 0 && unsafe { win32_ext::IsWindowVisible(self.menu_hwnd) } != 0 {
             self.present_tray_menu();
         }
         self.repaint_settings_if_open();
         log_diag(&format!(
-            "Hot-reloaded searchify.cfg (warnings={}, style={}, eff_blur={}, overlay={}, hotkey='{}', calc={})",
+            "Hot-reloaded searchify.cfg (warnings={}, style={}, eff_blur={}, hotkey_on={}, hotkey='{}', calc={})",
             warnings.len(),
             self.settings.appearance_style.id(),
             self.settings.effective_blur(),
-            self.settings.overlay_mode_enabled,
+            self.settings.hotkey_enabled,
             self.settings.hotkey_str,
             self.settings.calc_enabled,
         ));
@@ -7969,7 +7587,7 @@ unsafe extern "system" fn menu_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                 2 => {
                     with_app(|app| {
                         app.save_widget_position_now();
-                        app.remove_win_event_hooks();
+                        app.remove_desktop_fg_hook();
                         app.destroy_hotkey_window();
                         app.remove_tray_icon();
                         compositor::destroy_blur_hwnd(&mut app.widget_blur_hwnd);
@@ -8024,7 +7642,7 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                     if let Some((_v, tmp)) = app.updater.take_ready() {
                         if updater::launch_apply_script(&tmp).is_ok() {
                             app.save_widget_position_now();
-                            app.remove_win_event_hooks();
+                            app.remove_desktop_fg_hook();
                             app.destroy_hotkey_window();
                             app.remove_tray_icon();
                             app.close_settings();
@@ -8176,32 +7794,16 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
             0
         }
         WM_MOUSEACTIVATE => {
-            let mut allow_activate = false;
-            with_app(|app| {
-                allow_activate = app.summoned_active || !app.settings.overlay_mode_enabled;
-            });
-            if allow_activate {
-                MA_ACTIVATE
-            } else {
-                MA_NOACTIVATE
-            }
+            // Allow clicking the pill on the desktop to focus it (especially when hotkey is off)
+            MA_ACTIVATE
         }
         WM_ACTIVATEAPP => {
             if wparam == 0 {
                 with_app(|app| {
                     if app.summoned_active {
-                        app.summoned_active = false;
-                        app.prev_foreground_hwnd = 0;
-                        app.widget_focused = false;
-                        app.sel_anchor = None;
-                        app.clear_search_results(true);
-                        if app.settings.overlay_mode_enabled {
-                            app.hide_pill_window();
-                            let fg = unsafe { win32_ext::GetForegroundWindow() };
-                            app.sync_foreground_for_overlay(fg);
-                        } else {
-                            app.hide_pill_window();
-                        }
+                        app.dismiss_to_desktop_state(false);
+                    } else if app.widget_focused {
+                        app.enter_desktop_state(false);
                     }
                 });
             }
@@ -8210,13 +7812,13 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
         WM_LBUTTONDOWN => {
             let (mx, my) = get_mouse_lparam(lparam);
             with_app(|app| {
-                // Only activate / take keyboard focus when summoned or not in passive overlay mode
-                let passive_overlay = !app.summoned_active && app.overlay_showing && app.settings.overlay_mode_enabled;
-                if !passive_overlay {
-                    SetForegroundWindow(hwnd);
-                    SetFocus(hwnd);
-                    app.widget_focused = true;
+                // In State A, clicking the pill focuses it without raising it to topmost.
+                if !app.summoned_active {
+                    app.set_widget_ex_state(false, false);
                 }
+                SetForegroundWindow(hwnd);
+                SetFocus(hwnd);
+                app.widget_focused = true;
                 compositor::place_below_owner(app.widget_blur_hwnd, hwnd);
                 let fx = mx as f32;
                 let fy = my as f32;
@@ -8308,23 +7910,21 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
         WM_KILLFOCUS => {
             let new_focus = wparam as HWND;
             with_app(|app| {
-                app.widget_focused = false;
-                app.sel_anchor = None;
-                app.clear_search_results(true);
                 let focus_left_app = new_focus == 0
                     || (new_focus != app.widget_hwnd
                         && new_focus != app.settings_hwnd
                         && new_focus != app.menu_hwnd);
-                if app.summoned_active && focus_left_app {
-                    app.summoned_active = false;
-                    app.prev_foreground_hwnd = 0;
-                    app.hide_pill_window();
-                    if app.settings.overlay_mode_enabled {
-                        let fg = unsafe { win32_ext::GetForegroundWindow() };
-                        app.sync_foreground_for_overlay(fg);
+                if focus_left_app {
+                    if app.summoned_active {
+                        app.dismiss_to_desktop_state(false);
+                    } else {
+                        app.enter_desktop_state(false);
                     }
                     return;
                 }
+                app.widget_focused = false;
+                app.sel_anchor = None;
+                app.clear_search_results(true);
                 app.wake_widget_anim();
                 app.render_widget();
             });
@@ -8391,13 +7991,9 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                             app.clear_search_results(true);
                             app.render_widget();
                         } else if app.summoned_active {
-                            app.dismiss_summon_and_restore_focus();
+                            app.dismiss_to_desktop_state(true);
                         } else {
-                            app.widget_focused = false;
-                            app.sel_anchor = None;
-                            app.clear_search_results(true);
-                            app.wake_widget_anim();
-                            app.render_widget();
+                            app.enter_desktop_state(false);
                         }
                     }
                     VK_DOWN => {
@@ -8536,10 +8132,6 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                     KillTimer(hwnd, TIMER_SAVE_POS);
                     with_app(|app| app.save_widget_position_now());
                 }
-                TIMER_OVERLAY_STABLE => {
-                    KillTimer(hwnd, TIMER_OVERLAY_STABLE);
-                    with_app(|app| app.on_overlay_stable_timer());
-                }
                 TIMER_CALC_COPIED => {
                     KillTimer(hwnd, TIMER_CALC_COPIED);
                     with_app(|app| {
@@ -8561,20 +8153,22 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
         WM_DPICHANGED => {
             let new_dpi = ((wparam >> 16) & 0xFFFF) as f32 / 96.0;
             with_app(|app| {
-                let d = if new_dpi > 0.5 && new_dpi < 5.0 { new_dpi } else { dpi_scale(hwnd) };
-                app.widget_dpi = d;
-                if app.settings.overlay_mode_enabled && app.overlay_target_hwnd != 0 && app.overlay_showing {
-                    app.update_overlay_position_from_target(app.overlay_target_hwnd, true);
-                } else {
-                    app.render_widget();
-                }
+                app.widget_dpi = if new_dpi > 0.5 && new_dpi < 5.0 { new_dpi } else { dpi_scale(hwnd) };
+                app.apply_work_area_relayout();
+            });
+            0
+        }
+        WM_DISPLAYCHANGE => {
+            with_app(|app| {
+                app.widget_dpi = dpi_scale(hwnd);
+                app.apply_work_area_relayout();
             });
             0
         }
         WM_CLOSE => {
             with_app(|app| {
                 app.save_widget_position_now();
-                app.remove_win_event_hooks();
+                app.remove_desktop_fg_hook();
                 app.destroy_hotkey_window();
                 app.remove_tray_icon();
                 compositor::destroy_blur_hwnd(&mut app.widget_blur_hwnd);
@@ -8586,7 +8180,7 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
         }
         WM_DESTROY => {
             with_app(|app| {
-                app.remove_win_event_hooks();
+                app.remove_desktop_fg_hook();
                 app.destroy_hotkey_window();
                 app.remove_tray_icon();
                 compositor::destroy_blur_hwnd(&mut app.widget_blur_hwnd);
@@ -8693,18 +8287,13 @@ fn main() {
         *cell.borrow_mut() = Some(app);
     });
 
-    // Create layered widget window
+    // Create layered desktop widget window (State A: WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED)
     with_app(|app| {
         let cls = to_wide(WIDGET_CLASS);
         let title = to_wide(APP_NAME);
-        let ex_style = if app.settings.overlay_mode_enabled {
-            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST
-        } else {
-            WS_EX_LAYERED | WS_EX_TOOLWINDOW
-        };
         let hwnd = unsafe {
             CreateWindowExW(
-                ex_style,
+                WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 cls.as_ptr(),
                 title.as_ptr(),
                 WS_POPUP,
@@ -8725,31 +8314,29 @@ fn main() {
             SendMessageW(hwnd, WM_SETICON, ICON_BIG, app.app_icon_lg);
             SendMessageW(hwnd, WM_SETICON, ICON_SMALL, app.app_icon_sm);
         }
-        app.init_widget_position();
+        app.position_bottom_left_work_area();
         app.updater.set_hwnd(hwnd);
-        if !app.settings.overlay_mode_enabled {
-            apply_window_layer(
-                hwnd,
-                app.settings.window_layer,
-                app.settings.keep_visible_win_d,
-                app.settings.show_in_taskbar,
-            );
-        }
         app.add_tray_icon();
-        app.init_hotkey_window();
-        app.install_win_event_hooks();
-        if app.settings.overlay_mode_enabled {
-            // Start hidden until the target window is foreground & unresized for >= 1.5s
-            app.set_widget_overlay_style(true);
-            let fg = unsafe { win32_ext::GetForegroundWindow() };
-            app.sync_foreground_for_overlay(fg);
-        } else {
-            app.render_widget();
-            unsafe {
-                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            }
+        if app.settings.hotkey_enabled {
+            app.init_hotkey_window();
         }
+        app.install_desktop_fg_hook();
+        app.render_widget();
+        let pad = app.widget_glow_pad();
         unsafe {
+            // Single SetWindowPos on create: bottom-left of primary work area, HWND_BOTTOM
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_BOTTOM,
+                app.widget_pos_x - pad,
+                app.widget_pos_y - pad,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW_FLAG,
+            );
+            if app.widget_blur_hwnd != 0 {
+                compositor::place_below_owner(app.widget_blur_hwnd, hwnd);
+            }
             // Lightweight config hot-reload metadata watcher (0 threads, ~1 stat per 1.2s)
             let _ = SetTimer(hwnd, TIMER_CONFIG_WATCH, 1200, 0);
             if is_post_update {
@@ -8826,9 +8413,8 @@ const SEARCH_INDEX: &[(&str, &str, SettingsTab)] = &[
     ("Submit bounce", "Subtle bounce after launching a search", SettingsTab::Animations),
     ("Enable typing animation", "Wave Pulse, Spark, Caret (may increase CPU and RAM usage in use)", SettingsTab::Animations),
     ("Typing bar position", "Bottom, Top, or full Border", SettingsTab::Animations),
-    ("Window layer", "Desktop Only, Normal, or Always On Top", SettingsTab::Position),
-    ("Target window overlay", "Show pill over target game client area after splash guard", SettingsTab::Position),
-    ("Global hotkey", "Configurable system-wide summon shortcut and presets", SettingsTab::Position),
+    ("Window layer", "Desktop layer (HWND_BOTTOM), summoned topmost", SettingsTab::Position),
+    ("Global hotkey", "Optional system-wide summon shortcut and presets", SettingsTab::Position),
     ("Keep visible on Win+D", "Stay pinned on desktop when minimizing all", SettingsTab::Position),
     ("Lock widget position", "Prevent accidental dragging", SettingsTab::Position),
     ("Remember position", "Save coordinates across restarts", SettingsTab::Position),
@@ -9005,9 +8591,9 @@ impl App {
         self.settings_scroll = 0.0;
         self.settings_hover = None;
         self.settings_reset_confirm = false;
-        self.settings_last_edit_rects = (None, None, None, None);
+        self.settings_last_edit_rects = (None, None, None);
 
-        // Create 4 lightweight native borderless child EDIT controls
+        // Create 3 lightweight native borderless child EDIT controls
         let edit_cls = to_wide("EDIT");
         let empty = to_wide("");
         let make_edit = |id: isize, cue: &str| -> HWND {
@@ -9042,11 +8628,9 @@ impl App {
         self.settings_search_edit = make_edit(ID_EDIT_SEARCH, "Search settings...");
         self.settings_label_edit = make_edit(ID_EDIT_LABEL, "e.g. Search the web...");
         self.settings_url_edit = make_edit(ID_EDIT_ENGINE_URL, "https://example.com/?q={query}");
-        self.settings_target_edit = make_edit(ID_EDIT_TARGET_MATCH, "e.g. OneClient");
         set_edit_text(self.settings_search_edit, &self.settings_search);
         set_edit_text(self.settings_label_edit, &self.settings.custom_label);
         set_edit_text(self.settings_url_edit, &self.settings.custom_engine_url);
-        set_edit_text(self.settings_target_edit, &self.settings.overlay_target_match);
         self.settings_syncing_edits = false;
 
         unsafe {
@@ -9076,8 +8660,7 @@ impl App {
         self.settings_search_edit = 0;
         self.settings_label_edit = 0;
         self.settings_url_edit = 0;
-        self.settings_target_edit = 0;
-        self.settings_last_edit_rects = (None, None, None, None);
+        self.settings_last_edit_rects = (None, None, None);
         self.hotkey_capturing = false;
         self.settings_canvas.destroy();
         self.settings_fonts.destroy();
@@ -9292,26 +8875,10 @@ impl App {
                     ToggleId::BlurEnabled => {
                         self.settings.blur_enabled = !self.settings.blur_enabled;
                     }
-                    ToggleId::OverlayModeEnabled => {
-                        self.settings.overlay_mode_enabled = !self.settings.overlay_mode_enabled;
-                        self.overlay_target_pid = 0;
-                        self.overlay_target_hwnd = 0;
-                        self.overlay_logged_hwnd = 0;
-                        self.overlay_last_client_size = None;
-                        self.overlay_stable_ready = false;
-                        self.overlay_clamped_size = None;
-                        if self.settings.overlay_mode_enabled {
-                            self.set_widget_overlay_style(true);
-                            let fg = unsafe { win32_ext::GetForegroundWindow() };
-                            self.sync_foreground_for_overlay(fg);
-                        } else {
-                            unsafe { KillTimer(self.widget_hwnd, TIMER_OVERLAY_STABLE); }
-                            self.overlay_showing = false;
-                            self.set_widget_overlay_style(false);
-                            self.init_widget_position();
-                            re_layer = true;
-                            unsafe { ShowWindow(self.widget_hwnd, SW_SHOWNOACTIVATE); }
-                        }
+                    ToggleId::HotkeyEnabled => {
+                        self.settings.hotkey_enabled = !self.settings.hotkey_enabled;
+                        self.hotkey_capturing = false;
+                        self.init_hotkey_window();
                     }
                     ToggleId::CalcEnabled => {
                         self.settings.calc_enabled = !self.settings.calc_enabled;
@@ -9492,7 +9059,7 @@ impl App {
                     if let Some((_v, tmp)) = self.updater.take_ready() {
                         if updater::launch_apply_script(&tmp).is_ok() {
                             self.save_widget_position_now();
-                            self.remove_win_event_hooks();
+                            self.remove_desktop_fg_hook();
                             self.destroy_hotkey_window();
                             self.remove_tray_icon();
                             compositor::destroy_blur_hwnd(&mut self.widget_blur_hwnd);
@@ -9565,24 +9132,12 @@ impl App {
                         self.settings_syncing_edits = true;
                         set_edit_text(self.settings_label_edit, &self.settings.custom_label);
                         set_edit_text(self.settings_url_edit, &self.settings.custom_engine_url);
-                        set_edit_text(self.settings_target_edit, &self.settings.overlay_target_match);
                         self.settings_syncing_edits = false;
                         self.hotkey_capturing = false;
-                        self.register_hotkey_combo(hotkey::HotkeyCombo::default(), false);
-                        self.overlay_target_pid = 0;
-                        self.overlay_target_hwnd = 0;
-                        self.overlay_logged_hwnd = 0;
-                        self.overlay_last_client_size = None;
-                        self.overlay_stable_ready = false;
-                        self.overlay_clamped_size = None;
+                        self.init_hotkey_window();
                         self.update_calc_if_changed();
-                        if self.settings.overlay_mode_enabled {
-                            self.set_widget_overlay_style(true);
-                            let fg = unsafe { win32_ext::GetForegroundWindow() };
-                            self.sync_foreground_for_overlay(fg);
-                        } else {
-                            self.apply_widget_config_change(true);
-                        }
+                        self.position_bottom_left_work_area();
+                        self.enter_desktop_state(true);
                         self.repaint_settings_if_open();
                     }
                 }
@@ -9627,7 +9182,6 @@ impl App {
         let mut search_edit_rect: Option<(i32, i32, i32, i32)> = None;
         let mut label_edit_rect: Option<(i32, i32, i32, i32)> = None;
         let mut url_edit_rect: Option<(i32, i32, i32, i32)> = None;
-        let mut target_edit_rect: Option<(i32, i32, i32, i32)> = None;
 
         // Background fills
         self.settings_canvas.fill_opaque(CONTENT_BG);
@@ -10530,125 +10084,107 @@ impl App {
                 }
 
                 SettingsTab::Position => {
-                    section_hdr!("Target Window Overlay");
-                    let ov_extra = if self.settings.overlay_mode_enabled { s(68.0) } else { 0.0 };
-                    let ov_cy = card_bg!(row_h + ov_extra);
-                    toggle_row!(
-                        ov_cy,
-                        "Show over target window only",
-                        "PID-matched · 1.5 s splash guard · bottom-left client anchor",
-                        self.settings.overlay_mode_enabled,
-                        ToggleId::OverlayModeEnabled,
-                        self.settings.overlay_mode_enabled
-                    );
-                    if self.settings.overlay_mode_enabled && in_view(ov_cy + row_h, ov_extra) {
-                        self.settings_canvas.draw_text_opaque(
-                            (cx0 + s(14.0)) as i32,
-                            (ov_cy + row_h + s(6.0)) as i32,
-                            (max_cw - s(28.0)) as i32,
-                            s(18.0) as i32,
-                            "Initial discovery match (title or process name; tracked by PID after found)",
-                            self.settings_fonts.small,
-                            TEXT_MUTED,
-                            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-                        );
-                        let bx = cx0 + s(14.0);
-                        let by = ov_cy + row_h + s(28.0);
-                        let bw = max_cw - s(28.0);
-                        let bh = s(30.0);
-                        self.settings_canvas.fill_round_rect(bx, by, bw, bh, s(7.0), INPUT_BG, 1.0);
-                        self.settings_canvas.stroke_round_rect(bx, by, bw, bh, s(7.0), 1.0, INPUT_BORDER, 1.0);
-                        if by >= top_y && by + bh <= ch as f32 {
-                            target_edit_rect = Some(((bx + s(6.0)) as i32, (by + s(5.0)) as i32, (bw - s(12.0)) as i32, (bh - s(10.0)) as i32));
-                        }
-                    }
-                    y += row_h + ov_extra + s(16.0);
-
                     section_hdr!("Global Hotkey");
                     let hk_hdr_h = s(58.0);
                     let hk_row_h = s(46.0);
-                    let hk_total_h = hk_hdr_h + hk_row_h * hotkey::PRESETS.len() as f32;
+                    let hk_body_h = if self.settings.hotkey_enabled {
+                        hk_hdr_h + hk_row_h * hotkey::PRESETS.len() as f32
+                    } else {
+                        0.0
+                    };
+                    let hk_total_h = row_h + hk_body_h;
                     let hk_cy = card_bg!(hk_total_h);
-                    if in_view(hk_cy, hk_hdr_h) {
-                        let hk_sub = if !self.hotkey_conflict_msg.is_empty() {
-                            format!("Unavailable: {}", self.hotkey_conflict_msg)
-                        } else if self.hotkey_capturing {
-                            "Press any shortcut now (Esc to cancel · Caps Lock allowed)".to_string()
-                        } else {
-                            "Global summon · toggles pill, focuses & selects text".to_string()
-                        };
-                        let hk_sub_col = if !self.hotkey_conflict_msg.is_empty() {
-                            rgb(255, 190, 92)
-                        } else if self.hotkey_capturing {
-                            accent
-                        } else {
-                            TEXT_MUTED
-                        };
-                        self.settings_canvas.draw_text_opaque(
-                            (cx0 + s(14.0)) as i32,
-                            (hk_cy + s(8.0)) as i32,
-                            (max_cw - s(274.0)).max(80.0) as i32,
-                            s(20.0) as i32,
-                            "Summon shortcut",
-                            self.settings_fonts.body_bold,
-                            TEXT_PRIMARY,
-                            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-                        );
-                        self.settings_canvas.draw_text_opaque(
-                            (cx0 + s(14.0)) as i32,
-                            (hk_cy + s(29.0)) as i32,
-                            (max_cw - s(274.0)).max(80.0) as i32,
-                            s(18.0) as i32,
-                            &hk_sub,
-                            self.settings_fonts.small,
-                            hk_sub_col,
-                            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-                        );
-                        let cap_lbl = if self.hotkey_capturing {
-                            "Press keys...".to_string()
-                        } else {
-                            self.hotkey_active.format_display()
-                        };
-                        let cap_w = s(134.0);
-                        let rst_w = s(112.0);
-                        let gap = s(8.0);
-                        let rst_x = cx0 + max_cw - s(14.0) - rst_w;
-                        let cap_x = rst_x - gap - cap_w;
-                        let by = hk_cy + s(15.0);
-                        chip_btn!(cap_x, by, cap_w, s(28.0), &cap_lbl, self.hotkey_capturing, HitKind::Button(BtnId::CaptureHotkey));
-                        chip_btn!(rst_x, by, rst_w, s(28.0), "Reset to default", false, HitKind::Button(BtnId::ResetHotkey));
-                        self.settings_canvas.fill_rect(cx0 + s(14.0), hk_cy + hk_hdr_h - 1.0, max_cw - s(28.0), 1.0, DIVIDER_COL, 1.0);
-                    }
-                    let active_cfg = self.hotkey_active.format_config();
-                    for (i, preset) in hotkey::PRESETS.iter().enumerate() {
-                        let ry = hk_cy + hk_hdr_h + hk_row_h * i as f32;
-                        if in_view(ry, hk_row_h) {
-                            let sel = active_cfg.eq_ignore_ascii_case(preset.combo_str);
-                            self.settings_canvas.draw_radio(cx0 + s(22.0), ry + hk_row_h * 0.5, s(7.5), sel, accent);
+                    toggle_row!(
+                        hk_cy,
+                        "Global hotkey",
+                        "Enable system-wide summon shortcut (tray & desktop click still work)",
+                        self.settings.hotkey_enabled,
+                        ToggleId::HotkeyEnabled,
+                        self.settings.hotkey_enabled
+                    );
+                    if self.settings.hotkey_enabled {
+                        let htop = hk_cy + row_h;
+                        if in_view(htop, hk_hdr_h) {
+                            let hk_sub = if !self.hotkey_conflict_msg.is_empty() {
+                                format!("Unavailable: {}", self.hotkey_conflict_msg)
+                            } else if self.hotkey_capturing {
+                                "Press any shortcut now (Esc to cancel · Caps Lock allowed)".to_string()
+                            } else {
+                                "Global summon · raises pill topmost, focuses & selects text".to_string()
+                            };
+                            let hk_sub_col = if !self.hotkey_conflict_msg.is_empty() {
+                                rgb(255, 190, 92)
+                            } else if self.hotkey_capturing {
+                                accent
+                            } else {
+                                TEXT_MUTED
+                            };
                             self.settings_canvas.draw_text_opaque(
-                                (cx0 + s(40.0)) as i32,
-                                (ry + s(5.0)) as i32,
-                                (max_cw - s(54.0)) as i32,
-                                s(19.0) as i32,
-                                preset.label,
+                                (cx0 + s(14.0)) as i32,
+                                (htop + s(8.0)) as i32,
+                                (max_cw - s(274.0)).max(80.0) as i32,
+                                s(20.0) as i32,
+                                "Summon shortcut",
                                 self.settings_fonts.body_bold,
                                 TEXT_PRIMARY,
                                 DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                             );
-                            let note_col = if preset.is_warning { rgb(255, 190, 92) } else { TEXT_MUTED };
                             self.settings_canvas.draw_text_opaque(
-                                (cx0 + s(40.0)) as i32,
-                                (ry + s(23.0)) as i32,
-                                (max_cw - s(54.0)) as i32,
-                                s(17.0) as i32,
-                                preset.note,
+                                (cx0 + s(14.0)) as i32,
+                                (htop + s(29.0)) as i32,
+                                (max_cw - s(274.0)).max(80.0) as i32,
+                                s(18.0) as i32,
+                                &hk_sub,
                                 self.settings_fonts.small,
-                                note_col,
+                                hk_sub_col,
                                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
                             );
-                            self.settings_hits.push(HitRect::new(cx0, ry, max_cw, hk_row_h, HitKind::SelectHotkeyPreset(i)));
-                            if i + 1 < hotkey::PRESETS.len() {
-                                self.settings_canvas.fill_rect(cx0 + s(40.0), ry + hk_row_h - 1.0, max_cw - s(54.0), 1.0, DIVIDER_COL, 1.0);
+                            let cap_lbl = if self.hotkey_capturing {
+                                "Press keys...".to_string()
+                            } else {
+                                self.hotkey_active.format_display()
+                            };
+                            let cap_w = s(134.0);
+                            let rst_w = s(112.0);
+                            let gap = s(8.0);
+                            let rst_x = cx0 + max_cw - s(14.0) - rst_w;
+                            let cap_x = rst_x - gap - cap_w;
+                            let by = htop + s(15.0);
+                            chip_btn!(cap_x, by, cap_w, s(28.0), &cap_lbl, self.hotkey_capturing, HitKind::Button(BtnId::CaptureHotkey));
+                            chip_btn!(rst_x, by, rst_w, s(28.0), "Reset to default", false, HitKind::Button(BtnId::ResetHotkey));
+                            self.settings_canvas.fill_rect(cx0 + s(14.0), htop + hk_hdr_h - 1.0, max_cw - s(28.0), 1.0, DIVIDER_COL, 1.0);
+                        }
+                        let active_cfg = self.hotkey_active.format_config();
+                        for (i, preset) in hotkey::PRESETS.iter().enumerate() {
+                            let ry = htop + hk_hdr_h + hk_row_h * i as f32;
+                            if in_view(ry, hk_row_h) {
+                                let sel = active_cfg.eq_ignore_ascii_case(preset.combo_str);
+                                self.settings_canvas.draw_radio(cx0 + s(22.0), ry + hk_row_h * 0.5, s(7.5), sel, accent);
+                                self.settings_canvas.draw_text_opaque(
+                                    (cx0 + s(40.0)) as i32,
+                                    (ry + s(5.0)) as i32,
+                                    (max_cw - s(54.0)) as i32,
+                                    s(19.0) as i32,
+                                    preset.label,
+                                    self.settings_fonts.body_bold,
+                                    TEXT_PRIMARY,
+                                    DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                                );
+                                let note_col = if preset.is_warning { rgb(255, 190, 92) } else { TEXT_MUTED };
+                                self.settings_canvas.draw_text_opaque(
+                                    (cx0 + s(40.0)) as i32,
+                                    (ry + s(23.0)) as i32,
+                                    (max_cw - s(54.0)) as i32,
+                                    s(17.0) as i32,
+                                    preset.note,
+                                    self.settings_fonts.small,
+                                    note_col,
+                                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                                );
+                                self.settings_hits.push(HitRect::new(cx0, ry, max_cw, hk_row_h, HitKind::SelectHotkeyPreset(i)));
+                                if i + 1 < hotkey::PRESETS.len() {
+                                    self.settings_canvas.fill_rect(cx0 + s(40.0), ry + hk_row_h - 1.0, max_cw - s(54.0), 1.0, DIVIDER_COL, 1.0);
+                                }
                             }
                         }
                     }
@@ -10835,12 +10371,11 @@ impl App {
         }
 
         // Sync native child EDIT positions
-        let (mut p_search, mut p_label, mut p_url, mut p_target) = self.settings_last_edit_rects;
+        let (mut p_search, mut p_label, mut p_url) = self.settings_last_edit_rects;
         self.sync_child_edit(self.settings_search_edit, search_edit_rect, &mut p_search);
         self.sync_child_edit(self.settings_label_edit, label_edit_rect, &mut p_label);
         self.sync_child_edit(self.settings_url_edit, url_edit_rect, &mut p_url);
-        self.sync_child_edit(self.settings_target_edit, target_edit_rect, &mut p_target);
-        self.settings_last_edit_rects = (p_search, p_label, p_url, p_target);
+        self.settings_last_edit_rects = (p_search, p_label, p_url);
 
         unsafe {
             BitBlt(hdc_dst, 0, 0, cw, ch, self.settings_canvas.hdc, 0, 0, SRCCOPY);
@@ -11083,19 +10618,6 @@ unsafe extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM,
                         ID_EDIT_ENGINE_URL => {
                             app.settings.custom_engine_url = get_edit_text(app.settings_url_edit);
                             save_settings(&app.settings);
-                        }
-                        ID_EDIT_TARGET_MATCH => {
-                            app.settings.overlay_target_match = get_edit_text(app.settings_target_edit);
-                            app.overlay_target_pid = 0;
-                            app.overlay_target_hwnd = 0;
-                            app.overlay_logged_hwnd = 0;
-                            app.overlay_last_client_size = None;
-                            app.overlay_stable_ready = false;
-                            save_settings(&app.settings);
-                            if app.settings.overlay_mode_enabled {
-                                let fg = unsafe { win32_ext::GetForegroundWindow() };
-                                app.sync_foreground_for_overlay(fg);
-                            }
                         }
                         _ => {}
                     }
