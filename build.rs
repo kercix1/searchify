@@ -147,8 +147,25 @@ fn find_windows_rc() -> Option<PathBuf> {
     None
 }
 
+fn parse_pkg_version(v: &str) -> (u16, u16, u16, u16) {
+    let core = v
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .split(['-', '+'])
+        .next()
+        .unwrap_or("0.0.0");
+    let mut parts = core.split('.').map(|p| p.parse::<u16>().unwrap_or(0));
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=Cargo.toml");
     if env::var("CARGO_CFG_TARGET_OS").unwrap_or_default() != "windows" {
         return;
     }
@@ -160,9 +177,39 @@ fn main() {
         println!("cargo:warning=Could not write searchify.ico");
         return;
     }
+    let pkg_ver = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".to_string());
+    let (maj, min, pat, rev) = parse_pkg_version(&pkg_ver);
     let rc_text = format!(
-        "1 ICON \"{}\"\r\n",
-        ico_path.to_string_lossy().replace('\\', "\\\\")
+        "1 ICON \"{}\"\r\n\
+\r\n\
+1 VERSIONINFO\r\n\
+FILEVERSION {maj},{min},{pat},{rev}\r\n\
+PRODUCTVERSION {maj},{min},{pat},{rev}\r\n\
+FILEFLAGSMASK 0x3fL\r\n\
+FILEFLAGS 0x0L\r\n\
+FILEOS 0x40004L\r\n\
+FILETYPE 0x1L\r\n\
+FILESUBTYPE 0x0L\r\n\
+BEGIN\r\n\
+    BLOCK \"StringFileInfo\"\r\n\
+    BEGIN\r\n\
+        BLOCK \"040904B0\"\r\n\
+        BEGIN\r\n\
+            VALUE \"CompanyName\", \"Searchify\\0\"\r\n\
+            VALUE \"FileDescription\", \"Searchify Desktop Search Widget\\0\"\r\n\
+            VALUE \"FileVersion\", \"{pkg_ver}\\0\"\r\n\
+            VALUE \"InternalName\", \"Searchify\\0\"\r\n\
+            VALUE \"OriginalFilename\", \"Searchify.exe\\0\"\r\n\
+            VALUE \"ProductName\", \"Searchify\\0\"\r\n\
+            VALUE \"ProductVersion\", \"{pkg_ver}\\0\"\r\n\
+        END\r\n\
+    END\r\n\
+    BLOCK \"VarFileInfo\"\r\n\
+    BEGIN\r\n\
+        VALUE \"Translation\", 0x0409, 0x04B0\r\n\
+    END\r\n\
+END\r\n",
+        ico_path.to_string_lossy().replace('\\', "\\\\"),
     );
     if fs::write(&rc_path, rc_text).is_err() {
         println!("cargo:warning=Could not write searchify.rc");

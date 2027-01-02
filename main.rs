@@ -23,8 +23,8 @@ use std::os::windows::process::CommandExt;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const APP_NAME: &str = "Searchify";
-const APP_VERSION: &str = "1.3.0";
-const APP_VERSION_LABEL: &str = "v1.3";
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+const APP_VERSION_LABEL: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 const DEFAULT_GITHUB_REPO: &str = "kercix1/searchify";
 const WIDGET_CLASS: &str = "SearchifyWidgetClass";
 const SETTINGS_CLASS: &str = "SearchifySettingsClass";
@@ -505,8 +505,17 @@ mod win32 {
         pub fn DestroyWindow(hwnd: HWND) -> i32;
         pub fn DefWindowProcW(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT;
         pub fn GetMessageW(lpmsg: *mut MSG, hwnd: HWND, min: u32, max: u32) -> i32;
+        pub fn PeekMessageW(lpmsg: *mut MSG, hwnd: HWND, min: u32, max: u32, wremovemsg: u32) -> i32;
+        pub fn MsgWaitForMultipleObjects(
+            ncount: u32,
+            phandles: *const HANDLE,
+            fwaitall: i32,
+            dwmilliseconds: u32,
+            dwwakemask: u32,
+        ) -> u32;
         pub fn TranslateMessage(lpmsg: *const MSG) -> i32;
         pub fn DispatchMessageW(lpmsg: *const MSG) -> LRESULT;
+        pub fn MessageBoxW(hwnd: HWND, lptext: *const u16, lpcaption: *const u16, utype: u32) -> i32;
         pub fn PostQuitMessage(nexitcode: i32);
         pub fn PostMessageW(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> i32;
         pub fn SendMessageW(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT;
@@ -655,7 +664,75 @@ mod win32 {
         pub fn GlobalLock(hmem: HANDLE) -> *mut c_void;
         pub fn GlobalUnlock(hmem: HANDLE) -> i32;
         pub fn GlobalFree(hmem: HANDLE) -> HANDLE;
+        pub fn GetLastError() -> u32;
+        pub fn GetModuleFileNameW(hmodule: HINSTANCE, lpfilename: *mut u16, nsize: u32) -> u32;
+        pub fn GetCurrentProcessId() -> u32;
+        pub fn CloseHandle(hobject: HANDLE) -> i32;
+        pub fn CreateMutexW(
+            lpmutexattributes: *const c_void,
+            binitialowner: i32,
+            lpname: *const u16,
+        ) -> HANDLE;
+        pub fn OpenMutexW(dwdesiredaccess: u32, binherithandle: i32, lpname: *const u16) -> HANDLE;
+        pub fn ReleaseMutex(hmutex: HANDLE) -> i32;
+        pub fn CreateEventW(
+            lpeventattributes: *const c_void,
+            bmanualreset: i32,
+            binitialstate: i32,
+            lpname: *const u16,
+        ) -> HANDLE;
+        pub fn OpenEventW(dwdesiredaccess: u32, binherithandle: i32, lpname: *const u16) -> HANDLE;
+        pub fn SetEvent(hevent: HANDLE) -> i32;
+        pub fn WaitForSingleObject(hhandle: HANDLE, dwmilliseconds: u32) -> u32;
+        pub fn OpenProcess(dwdesiredaccess: u32, binherithandle: i32, dwprocessid: u32) -> HANDLE;
+        pub fn TerminateProcess(hprocess: HANDLE, uexitcode: u32) -> i32;
+        pub fn QueryFullProcessImageNameW(
+            hprocess: HANDLE,
+            dwflags: u32,
+            lpexename: *mut u16,
+            lpdwsize: *mut u32,
+        ) -> i32;
+        pub fn CreateToolhelp32Snapshot(dwflags: u32, th32processid: u32) -> HANDLE;
+        pub fn Process32FirstW(hsnapshot: HANDLE, lppe: *mut PROCESSENTRY32W) -> i32;
+        pub fn Process32NextW(hsnapshot: HANDLE, lppe: *mut PROCESSENTRY32W) -> i32;
     }
+
+    #[repr(C)]
+    pub struct PROCESSENTRY32W {
+        pub dw_size: u32,
+        pub cnt_usage: u32,
+        pub th32_process_id: u32,
+        pub th32_default_heap_id: usize,
+        pub th32_module_id: u32,
+        pub cnt_threads: u32,
+        pub th32_parent_process_id: u32,
+        pub pc_pri_class_base: i32,
+        pub dw_flags: u32,
+        pub sz_exe_file: [u16; 260],
+    }
+
+    pub const PM_REMOVE: u32 = 0x0001;
+    pub const QS_ALLINPUT: u32 = 0x04FF;
+    pub const WAIT_OBJECT_0: u32 = 0x0000_0000;
+    pub const WAIT_ABANDONED: u32 = 0x0000_0080;
+    pub const WAIT_TIMEOUT: u32 = 0x0000_0102;
+    pub const WAIT_FAILED: u32 = 0xFFFF_FFFF;
+    pub const INFINITE: u32 = 0xFFFF_FFFF;
+    pub const ERROR_ALREADY_EXISTS: u32 = 183;
+    pub const SYNCHRONIZE: u32 = 0x0010_0000;
+    pub const EVENT_MODIFY_STATE: u32 = 0x0002;
+    pub const PROCESS_TERMINATE: u32 = 0x0001;
+    pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    pub const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+    pub const INVALID_HANDLE_VALUE: HANDLE = -1;
+    pub const MB_OK: u32 = 0x0000_0000;
+    pub const MB_YESNO: u32 = 0x0000_0004;
+    pub const MB_ICONERROR: u32 = 0x0000_0010;
+    pub const MB_ICONQUESTION: u32 = 0x0000_0020;
+    pub const MB_ICONWARNING: u32 = 0x0000_0030;
+    pub const MB_ICONINFORMATION: u32 = 0x0000_0040;
+    pub const MB_DEFBUTTON2: u32 = 0x0000_0100;
+    pub const IDYES: i32 = 6;
 
     #[link(name = "shell32")]
     extern "system" {
@@ -699,6 +776,8 @@ mod win32 {
             cbdata: u32,
         ) -> i32;
         pub fn RegDeleteValueW(hkey: HKEY, lpvaluename: *const u16) -> i32;
+        pub fn RegDeleteKeyW(hkey: HKEY, lpsubkey: *const u16) -> i32;
+        pub fn RegDeleteTreeW(hkey: HKEY, lpsubkey: *const u16) -> i32;
         pub fn RegCloseKey(hkey: HKEY) -> i32;
     }
 
@@ -2201,6 +2280,7 @@ struct Settings {
     pos_dpi_scale: f32,
 
     launch_at_login: bool,
+    desktop_shortcut: bool,
     fast_startup: bool,
     admin_startup_priority: bool,
     high_priority: bool,
@@ -2283,6 +2363,7 @@ impl Default for Settings {
             pos_y: None,
             pos_dpi_scale: 1.0,
             launch_at_login: false,
+            desktop_shortcut: false,
             fast_startup: true,
             admin_startup_priority: false,
             high_priority: false,
@@ -2600,6 +2681,7 @@ fn apply_kv_validated(s: &mut Settings, k: &str, v: &str, line_no: usize, warnin
         }
         "pos_dpi_scale" => parse_f!(s.pos_dpi_scale, 0.5, 4.0),
         "launch_at_login" => parse_b!(s.launch_at_login),
+        "desktop_shortcut" => parse_b!(s.desktop_shortcut),
         "fast_startup" => parse_b!(s.fast_startup),
         "admin_startup_priority" => parse_b!(s.admin_startup_priority),
         "high_priority" => parse_b!(s.high_priority),
@@ -2797,7 +2879,7 @@ submit_bounce={}\nicon_animations={}\ntyping_anim_enabled={}\ntyping_anim_style=
 typing_bar_pos={}\ntyping_anim_color={}\ntyping_bar_thickness={:.1}\ntyping_glow_intensity={:.2}\n\
 window_layer={}\nkeep_visible_win_d={}\nlocked={}\nremember_position={}\nshow_in_taskbar={}\n\
 pos_x={}\npos_y={}\npos_dpi_scale={:.3}\n\
-launch_at_login={}\nfast_startup={}\nadmin_startup_priority={}\nhigh_priority={}\n\
+launch_at_login={}\ndesktop_shortcut={}\nfast_startup={}\nadmin_startup_priority={}\nhigh_priority={}\n\
 sleep_when_idle={}\nsleep_after_secs={}\n\
 clear_after_search={}\nrefocus_after_search={}\nopen_direct_urls={}\n\
 auto_update={}\nauto_install_updates={}\n\
@@ -2854,6 +2936,7 @@ hotkey_enabled={}\nhotkey={}\ncalc_enabled={}\n",
             s.pos_y.map(|v| v.to_string()).unwrap_or_default(),
             s.pos_dpi_scale,
             b(s.launch_at_login),
+            b(s.desktop_shortcut),
             b(s.fast_startup),
             b(s.admin_startup_priority),
             b(s.high_priority),
@@ -3008,6 +3091,17 @@ mod win_startup {
         }
     }
 
+    pub fn remove_all_run_values() {
+        remove_val(HKEY_CURRENT_USER, RUN_KEY, OLD_STARTUP_NAME);
+        remove_val(HKEY_LOCAL_MACHINE, RUN_KEY, OLD_STARTUP_NAME);
+        remove_val(HKEY_CURRENT_USER, RUN_KEY, STARTUP_REG_VALUE);
+        remove_val(HKEY_CURRENT_USER, APPROVED_KEY, STARTUP_REG_VALUE);
+        remove_val(HKEY_LOCAL_MACHINE, RUN_KEY, STARTUP_REG_VALUE);
+        remove_val(HKEY_LOCAL_MACHINE, APPROVED_KEY, STARTUP_REG_VALUE);
+        delete_task(OLD_STARTUP_NAME);
+        delete_task(STARTUP_TASK_NAME);
+    }
+
     pub fn apply(enabled: bool, fast_startup: bool, admin_priority: bool) -> (bool, String) {
         remove_val(HKEY_CURRENT_USER, RUN_KEY, OLD_STARTUP_NAME);
         remove_val(HKEY_LOCAL_MACHINE, RUN_KEY, OLD_STARTUP_NAME);
@@ -3022,9 +3116,14 @@ mod win_startup {
             return (true, "Startup launch disabled.".to_string());
         }
 
-        let exe = match std::env::current_exe() {
-            Ok(p) => p.to_string_lossy().to_string(),
-            Err(_) => return (false, "Failed to find searchify.exe path.".to_string()),
+        let installed = installer::installed_exe_path();
+        let exe = if installed.is_file() {
+            installed.to_string_lossy().to_string()
+        } else {
+            match std::env::current_exe() {
+                Ok(p) => p.to_string_lossy().to_string(),
+                Err(_) => return (false, "Failed to find Searchify.exe path.".to_string()),
+            }
         };
 
         if admin_priority {
@@ -3425,6 +3524,786 @@ fn sha256_hex(data: &[u8]) -> String {
     hex
 }
 
+// ---------- Zero-Dep Portable Self-Installer / Updater / Uninstaller ----------
+
+mod installer {
+    use super::*;
+
+    pub const MUTEX_NAME: &str = "Local\\Searchify.SingleInstance";
+    pub const QUIT_EVENT_NAME: &str = "Local\\Searchify.Quit";
+    const UNINSTALL_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Searchify";
+    const INSTALLED_EXE_NAME: &str = "Searchify.exe";
+    const OLD_EXE_NAME: &str = "Searchify.exe.old";
+    const VERSION_FILE_NAME: &str = "version.txt";
+
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+    pub struct SemVer {
+        pub major: u32,
+        pub minor: u32,
+        pub patch: u32,
+    }
+
+    impl SemVer {
+        pub fn parse(raw: &str) -> Option<Self> {
+            let core = raw
+                .trim()
+                .trim_start_matches(['v', 'V'])
+                .split(['-', '+'])
+                .next()
+                .unwrap_or("")
+                .trim();
+            if core.is_empty() {
+                return None;
+            }
+            let mut it = core.split('.');
+            let major = it.next()?.parse::<u32>().ok()?;
+            let minor = match it.next() {
+                Some(p) if !p.is_empty() => p.parse::<u32>().ok()?,
+                _ => 0,
+            };
+            let patch = match it.next() {
+                Some(p) if !p.is_empty() => p.parse::<u32>().ok()?,
+                _ => 0,
+            };
+            Some(Self { major, minor, patch })
+        }
+
+        pub fn display(self) -> String {
+            format!("{}.{}.{}", self.major, self.minor, self.patch)
+        }
+    }
+
+    pub fn install_dir() -> PathBuf {
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let t = local.trim();
+            if !t.is_empty() {
+                return PathBuf::from(t).join("Programs").join("Searchify");
+            }
+        }
+        exe_dir()
+    }
+
+    pub fn installed_exe_path() -> PathBuf {
+        install_dir().join(INSTALLED_EXE_NAME)
+    }
+
+    pub fn old_exe_path() -> PathBuf {
+        install_dir().join(OLD_EXE_NAME)
+    }
+
+    pub fn version_file_path() -> PathBuf {
+        install_dir().join(VERSION_FILE_NAME)
+    }
+
+    pub fn start_menu_shortcut_path() -> Option<PathBuf> {
+        let appdata = std::env::var("APPDATA").ok()?;
+        let t = appdata.trim();
+        if t.is_empty() {
+            return None;
+        }
+        Some(
+            PathBuf::from(t)
+                .join("Microsoft")
+                .join("Windows")
+                .join("Start Menu")
+                .join("Programs")
+                .join("Searchify.lnk"),
+        )
+    }
+
+    pub fn desktop_shortcut_path() -> Option<PathBuf> {
+        let prof = std::env::var("USERPROFILE").ok()?;
+        let t = prof.trim();
+        if t.is_empty() {
+            return None;
+        }
+        Some(PathBuf::from(t).join("Desktop").join("Searchify.lnk"))
+    }
+
+    pub fn self_exe_path() -> Option<PathBuf> {
+        let mut cap = 260usize;
+        loop {
+            let mut buf = vec![0u16; cap];
+            let n = unsafe { GetModuleFileNameW(0, buf.as_mut_ptr(), cap as u32) } as usize;
+            if n == 0 {
+                return std::env::current_exe().ok();
+            }
+            if n < cap.saturating_sub(1) {
+                return Some(PathBuf::from(String::from_utf16_lossy(&buf[..n])));
+            }
+            if cap >= 32_768 {
+                return Some(PathBuf::from(String::from_utf16_lossy(&buf[..n])));
+            }
+            cap *= 2;
+        }
+    }
+
+    fn normalize_path_key(p: &Path) -> String {
+        let mut s = p.to_string_lossy().replace('/', "\\");
+        if let Some(stripped) = s.strip_prefix("\\\\?\\") {
+            s = stripped.to_string();
+        }
+        while s.ends_with('\\') && s.len() > 3 {
+            s.pop();
+        }
+        s.to_lowercase()
+    }
+
+    pub fn same_windows_path(a: &Path, b: &Path) -> bool {
+        normalize_path_key(a) == normalize_path_key(b)
+    }
+
+    pub fn msg_box(title: &str, body: &str, flags: u32) -> i32 {
+        let t = to_wide(title);
+        let b = to_wide(body);
+        unsafe { MessageBoxW(0, b.as_ptr(), t.as_ptr(), flags) }
+    }
+
+    /// Holds the named single-instance mutex and the Local\Searchify.Quit event handle.
+    pub struct SingleInstanceGuard {
+        mutex: HANDLE,
+        pub quit_event: HANDLE,
+    }
+
+    impl SingleInstanceGuard {
+        /// Returns None if another installed instance already owns Local\Searchify.SingleInstance.
+        pub fn acquire() -> Option<Self> {
+            let mname = to_wide(MUTEX_NAME);
+            let mutex = unsafe { CreateMutexW(null(), 1, mname.as_ptr()) };
+            if mutex == 0 {
+                return None;
+            }
+            let last_err = unsafe { GetLastError() };
+            if last_err == ERROR_ALREADY_EXISTS {
+                unsafe {
+                    let _ = CloseHandle(mutex);
+                }
+                return None;
+            }
+            let ename = to_wide(QUIT_EVENT_NAME);
+            let quit_event = unsafe { CreateEventW(null(), 1, 0, ename.as_ptr()) };
+            Some(Self { mutex, quit_event })
+        }
+    }
+
+    impl Drop for SingleInstanceGuard {
+        fn drop(&mut self) {
+            unsafe {
+                if self.quit_event != 0 {
+                    let _ = CloseHandle(self.quit_event);
+                    self.quit_event = 0;
+                }
+                if self.mutex != 0 {
+                    let _ = ReleaseMutex(self.mutex);
+                    let _ = CloseHandle(self.mutex);
+                    self.mutex = 0;
+                }
+            }
+        }
+    }
+
+    fn terminate_installed_processes(target_exe: &Path) {
+        let my_pid = unsafe { GetCurrentProcessId() };
+        let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if snap == 0 || snap == INVALID_HANDLE_VALUE {
+            return;
+        }
+        let mut pe: PROCESSENTRY32W = unsafe { zeroed() };
+        pe.dw_size = size_of::<PROCESSENTRY32W>() as u32;
+        if unsafe { Process32FirstW(snap, &mut pe) } != 0 {
+            loop {
+                let pid = pe.th32_process_id;
+                if pid != 0 && pid != my_pid {
+                    let hproc = unsafe {
+                        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE, 0, pid)
+                    };
+                    if hproc != 0 {
+                        let mut buf = [0u16; 1024];
+                        let mut sz = buf.len() as u32;
+                        let matched = if unsafe { QueryFullProcessImageNameW(hproc, 0, buf.as_mut_ptr(), &mut sz) } != 0 && sz > 0 {
+                            let img = PathBuf::from(String::from_utf16_lossy(&buf[..sz as usize]));
+                            same_windows_path(&img, target_exe)
+                        } else {
+                            false
+                        };
+                        if matched {
+                            unsafe {
+                                let _ = TerminateProcess(hproc, 0);
+                                let _ = WaitForSingleObject(hproc, 1500);
+                            }
+                        }
+                        unsafe {
+                            let _ = CloseHandle(hproc);
+                        }
+                    }
+                }
+                if unsafe { Process32NextW(snap, &mut pe) } == 0 {
+                    break;
+                }
+            }
+        }
+        unsafe {
+            let _ = CloseHandle(snap);
+        }
+    }
+
+    /// Signals Local\Searchify.Quit, waits up to `timeout_ms` for the single-instance mutex
+    /// to be released, and falls back to TerminateProcess on our own installed exe if still alive.
+    pub fn signal_quit_and_wait(timeout_ms: u32) {
+        let ename = to_wide(QUIT_EVENT_NAME);
+        let ev = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, ename.as_ptr()) };
+        if ev != 0 {
+            unsafe {
+                let _ = SetEvent(ev);
+                let _ = CloseHandle(ev);
+            }
+        }
+
+        let mname = to_wide(MUTEX_NAME);
+        let hm = unsafe { OpenMutexW(SYNCHRONIZE, 0, mname.as_ptr()) };
+        let mut timed_out = false;
+        if hm != 0 {
+            let wr = unsafe { WaitForSingleObject(hm, timeout_ms) };
+            if wr == WAIT_OBJECT_0 || wr == WAIT_ABANDONED {
+                unsafe {
+                    let _ = ReleaseMutex(hm);
+                }
+            } else if wr == WAIT_TIMEOUT {
+                timed_out = true;
+            }
+            unsafe {
+                let _ = CloseHandle(hm);
+            }
+        }
+        if timed_out || hm == 0 {
+            // Confirm no orphaned Searchify.exe from the install dir is still locking the binary
+            terminate_installed_processes(&installed_exe_path());
+        }
+    }
+
+    // ---- Pure Win32 COM Shortcut Creation (IShellLinkW + IPersistFile, lazy ole32.dll) ----
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Guid {
+        data1: u32,
+        data2: u16,
+        data3: u16,
+        data4: [u8; 8],
+    }
+
+    const CLSID_SHELL_LINK: Guid = Guid {
+        data1: 0x0002_1401,
+        data2: 0x0000,
+        data3: 0x0000,
+        data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
+    };
+    const IID_ISHELL_LINK_W: Guid = Guid {
+        data1: 0x0002_14F9,
+        data2: 0x0000,
+        data3: 0x0000,
+        data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
+    };
+    const IID_IPERSIST_FILE: Guid = Guid {
+        data1: 0x0000_010B,
+        data2: 0x0000,
+        data3: 0x0000,
+        data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
+    };
+    const COINIT_APARTMENTTHREADED: u32 = 0x2;
+    const CLSCTX_INPROC_SERVER: u32 = 0x1;
+
+    #[repr(C)]
+    struct IShellLinkWVtbl {
+        query_interface: unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32,
+        add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+        release: unsafe extern "system" fn(*mut c_void) -> u32,
+        get_path: usize,
+        get_id_list: usize,
+        set_id_list: usize,
+        get_description: usize,
+        set_description: unsafe extern "system" fn(*mut c_void, *const u16) -> i32,
+        get_working_directory: usize,
+        set_working_directory: unsafe extern "system" fn(*mut c_void, *const u16) -> i32,
+        get_arguments: usize,
+        set_arguments: usize,
+        get_hotkey: usize,
+        set_hotkey: usize,
+        get_show_cmd: usize,
+        set_show_cmd: usize,
+        get_icon_location: usize,
+        set_icon_location: unsafe extern "system" fn(*mut c_void, *const u16, i32) -> i32,
+        set_relative_path: usize,
+        resolve: usize,
+        set_path: unsafe extern "system" fn(*mut c_void, *const u16) -> i32,
+    }
+
+    #[repr(C)]
+    struct IPersistFileVtbl {
+        query_interface: unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32,
+        add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+        release: unsafe extern "system" fn(*mut c_void) -> u32,
+        get_class_id: usize,
+        is_dirty: usize,
+        load: usize,
+        save: unsafe extern "system" fn(*mut c_void, *const u16, i32) -> i32,
+    }
+
+    struct ComPtr {
+        ptr: *mut c_void,
+        release_fn: unsafe extern "system" fn(*mut c_void) -> u32,
+    }
+    impl Drop for ComPtr {
+        fn drop(&mut self) {
+            if !self.ptr.is_null() {
+                unsafe {
+                    (self.release_fn)(self.ptr);
+                }
+                self.ptr = null_mut();
+            }
+        }
+    }
+
+    pub fn create_shortcut(lnk_path: &Path, target_exe: &Path, description: &str) -> Result<(), String> {
+        if let Some(parent) = lnk_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        unsafe {
+            let ole = LoadLibraryA(b"ole32.dll\0".as_ptr());
+            if ole == 0 {
+                return Err("Could not load ole32.dll.".to_string());
+            }
+            let p_init = GetProcAddress(ole, b"CoInitializeEx\0".as_ptr());
+            let p_uninit = GetProcAddress(ole, b"CoUninitialize\0".as_ptr());
+            let p_create = GetProcAddress(ole, b"CoCreateInstance\0".as_ptr());
+            if p_init == 0 || p_uninit == 0 || p_create == 0 {
+                return Err("Missing COM exports in ole32.dll.".to_string());
+            }
+            let co_init: extern "system" fn(*mut c_void, u32) -> i32 = std::mem::transmute(p_init);
+            let co_uninit: extern "system" fn() = std::mem::transmute(p_uninit);
+            let co_create: extern "system" fn(*const Guid, *mut c_void, u32, *const Guid, *mut *mut c_void) -> i32 =
+                std::mem::transmute(p_create);
+
+            let hr_init = co_init(null_mut(), COINIT_APARTMENTTHREADED);
+            struct CoGuard {
+                active: bool,
+                uninit: extern "system" fn(),
+            }
+            impl Drop for CoGuard {
+                fn drop(&mut self) {
+                    if self.active {
+                        (self.uninit)();
+                    }
+                }
+            }
+            let _co = CoGuard {
+                active: hr_init == 0 || hr_init == 1,
+                uninit: co_uninit,
+            };
+
+            let mut sl_raw: *mut c_void = null_mut();
+            let hr = co_create(
+                &CLSID_SHELL_LINK,
+                null_mut(),
+                CLSCTX_INPROC_SERVER,
+                &IID_ISHELL_LINK_W,
+                &mut sl_raw,
+            );
+            if hr < 0 || sl_raw.is_null() {
+                return Err(format!("CoCreateInstance(ShellLink) failed: 0x{:08X}", hr as u32));
+            }
+            let sl_vtbl = *(sl_raw as *mut *const IShellLinkWVtbl);
+            let _sl = ComPtr {
+                ptr: sl_raw,
+                release_fn: (*sl_vtbl).release,
+            };
+
+            let target_w = to_wide(&target_exe.to_string_lossy());
+            let work_dir = target_exe
+                .parent()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let work_w = to_wide(&work_dir);
+            let desc_w = to_wide(description);
+
+            let _ = ((*sl_vtbl).set_path)(sl_raw, target_w.as_ptr());
+            let _ = ((*sl_vtbl).set_working_directory)(sl_raw, work_w.as_ptr());
+            let _ = ((*sl_vtbl).set_description)(sl_raw, desc_w.as_ptr());
+            let _ = ((*sl_vtbl).set_icon_location)(sl_raw, target_w.as_ptr(), 0);
+
+            let mut pf_raw: *mut c_void = null_mut();
+            let hr_qi = ((*sl_vtbl).query_interface)(sl_raw, &IID_IPERSIST_FILE, &mut pf_raw);
+            if hr_qi < 0 || pf_raw.is_null() {
+                return Err(format!("QueryInterface(IPersistFile) failed: 0x{:08X}", hr_qi as u32));
+            }
+            let pf_vtbl = *(pf_raw as *mut *const IPersistFileVtbl);
+            let _pf = ComPtr {
+                ptr: pf_raw,
+                release_fn: (*pf_vtbl).release,
+            };
+
+            let lnk_w = to_wide(&lnk_path.to_string_lossy());
+            let hr_save = ((*pf_vtbl).save)(pf_raw, lnk_w.as_ptr(), 1);
+            if hr_save < 0 {
+                return Err(format!("IPersistFile::Save failed: 0x{:08X}", hr_save as u32));
+            }
+            Ok(())
+        }
+    }
+
+    pub fn sync_desktop_shortcut(enabled: bool) -> (bool, String) {
+        let Some(lnk) = desktop_shortcut_path() else {
+            return (false, "Could not locate Desktop folder.".to_string());
+        };
+        if !enabled {
+            let _ = fs::remove_file(&lnk);
+            return (true, "Desktop shortcut removed.".to_string());
+        }
+        let installed = installed_exe_path();
+        let target = if installed.is_file() {
+            installed
+        } else {
+            match self_exe_path() {
+                Some(p) => p,
+                None => return (false, "Could not determine Searchify.exe path.".to_string()),
+            }
+        };
+        match create_shortcut(&lnk, &target, "Searchify Desktop Search Widget") {
+            Ok(()) => (true, "Desktop shortcut created.".to_string()),
+            Err(e) => (false, e),
+        }
+    }
+
+    // ---- HKCU Add/Remove Programs Registration ----
+
+    pub fn write_uninstall_registry(exe_path: &Path, version: &str) -> Result<(), String> {
+        let sub = to_wide(UNINSTALL_SUBKEY);
+        let mut hkey: HKEY = 0;
+        let rc = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                sub.as_ptr(),
+                0,
+                null(),
+                REG_OPTION_NON_VOLATILE,
+                KEY_SET_VALUE | KEY_WOW64_64KEY,
+                null(),
+                &mut hkey,
+                null_mut(),
+            )
+        };
+        if rc != 0 || hkey == 0 {
+            return Err(format!("RegCreateKeyExW(Uninstall) failed: {}", rc));
+        }
+        let set_sz = |name: &str, value: &str| {
+            let n = to_wide(name);
+            let v = to_wide(value);
+            unsafe {
+                let _ = RegSetValueExW(
+                    hkey,
+                    n.as_ptr(),
+                    0,
+                    REG_SZ,
+                    v.as_ptr() as *const u8,
+                    (v.len() * 2) as u32,
+                );
+            }
+        };
+        let set_dword = |name: &str, value: u32| {
+            let n = to_wide(name);
+            unsafe {
+                let _ = RegSetValueExW(hkey, n.as_ptr(), 0, REG_DWORD, &value as *const u32 as *const u8, 4);
+            }
+        };
+        let dir_str = exe_path
+            .parent()
+            .map(|d| d.to_string_lossy().to_string())
+            .unwrap_or_else(|| install_dir().to_string_lossy().to_string());
+        let exe_str = exe_path.to_string_lossy().to_string();
+        let size_kb = fs::metadata(exe_path)
+            .map(|m| (m.len() / 1024).max(1) as u32)
+            .unwrap_or(512);
+
+        set_sz("DisplayName", APP_NAME);
+        set_sz("DisplayVersion", version);
+        set_sz("InstallLocation", &dir_str);
+        set_sz("DisplayIcon", &format!("{},0", exe_str));
+        set_sz("UninstallString", &format!("\"{}\" --uninstall", exe_str));
+        set_dword("EstimatedSize", size_kb);
+        set_dword("NoModify", 1);
+        set_dword("NoRepair", 1);
+
+        unsafe {
+            let _ = RegCloseKey(hkey);
+        }
+        Ok(())
+    }
+
+    pub fn remove_uninstall_registry() {
+        let sub = to_wide(UNINSTALL_SUBKEY);
+        unsafe {
+            let rc = RegDeleteTreeW(HKEY_CURRENT_USER, sub.as_ptr());
+            if rc != 0 {
+                let _ = RegDeleteKeyW(HKEY_CURRENT_USER, sub.as_ptr());
+            }
+        }
+    }
+
+    pub fn cleanup_old_exe() {
+        let _ = fs::remove_file(old_exe_path());
+        let _ = fs::remove_file(install_dir().join("searchify_update.ok"));
+        let _ = fs::remove_file(exe_dir().join("searchify_update.ok"));
+        // Remove any leftover staged updater binaries from %TEMP%
+        let tmp = std::env::temp_dir();
+        if let Ok(rd) = fs::read_dir(&tmp) {
+            for ent in rd.flatten() {
+                let name = ent.file_name().to_string_lossy().to_ascii_lowercase();
+                if name.starts_with("searchify-update-") && name.ends_with(".exe") {
+                    let _ = fs::remove_file(ent.path());
+                }
+            }
+        }
+    }
+
+    fn spawn_exe(exe: &Path, args: &[&str]) -> Result<(), String> {
+        let mut cmd = Command::new(exe);
+        cmd.args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.spawn().map_err(|e| format!("Failed to launch {}: {}", exe.display(), e))?;
+        Ok(())
+    }
+
+    fn perform_first_install(self_exe: &Path) -> ! {
+        let dir = install_dir();
+        let target = installed_exe_path();
+        if let Err(e) = fs::create_dir_all(&dir) {
+            msg_box(
+                APP_NAME,
+                &format!("Could not create install folder:\n{}\n\n{}", dir.display(), e),
+                MB_OK | MB_ICONERROR,
+            );
+            std::process::exit(1);
+        }
+        if let Err(e) = fs::copy(self_exe, &target) {
+            msg_box(
+                APP_NAME,
+                &format!("Could not install Searchify.exe:\n{}", e),
+                MB_OK | MB_ICONERROR,
+            );
+            std::process::exit(1);
+        }
+        let _ = fs::write(version_file_path(), APP_VERSION);
+        if let Some(lnk) = start_menu_shortcut_path() {
+            let _ = create_shortcut(&lnk, &target, "Searchify Desktop Search Widget");
+        }
+        let _ = write_uninstall_registry(&target, APP_VERSION);
+        if let Err(e) = spawn_exe(&target, &[]) {
+            msg_box(APP_NAME, &e, MB_OK | MB_ICONERROR);
+            std::process::exit(1);
+        }
+        std::process::exit(0);
+    }
+
+    fn perform_update(src_exe: &Path) -> ! {
+        let dir = install_dir();
+        let target = installed_exe_path();
+        let old = old_exe_path();
+        let _ = fs::create_dir_all(&dir);
+
+        // Stop any running installed instance gracefully (3s timeout, TerminateProcess fallback)
+        signal_quit_and_wait(3000);
+
+        let _ = fs::remove_file(&old);
+
+        // Rename current installed binary -> Searchify.exe.old (short retries for AV/OS handle release)
+        let mut moved_old = false;
+        if target.exists() {
+            for attempt in 0..8 {
+                match fs::rename(&target, &old) {
+                    Ok(()) => {
+                        moved_old = true;
+                        break;
+                    }
+                    Err(_) if attempt < 7 => {
+                        terminate_installed_processes(&target);
+                        thread::sleep(Duration::from_millis(120));
+                    }
+                    Err(e) => {
+                        msg_box(
+                            APP_NAME,
+                            &format!("Could not replace the installed Searchify.exe:\n{}", e),
+                            MB_OK | MB_ICONERROR,
+                        );
+                        std::process::exit(1);
+                    }
+                }
+            }
+        }
+
+        // Move new binary into place (cross-volume fallback to copy)
+        let placed = fs::rename(src_exe, &target).is_ok() || fs::copy(src_exe, &target).is_ok();
+        if !placed {
+            if moved_old {
+                let _ = fs::rename(&old, &target);
+            }
+            msg_box(
+                APP_NAME,
+                "Could not write the new Searchify.exe. Your previous installation was kept intact.",
+                MB_OK | MB_ICONERROR,
+            );
+            std::process::exit(1);
+        }
+
+        // Keep user settings completely untouched; only update version.txt and shell metadata
+        let _ = fs::write(version_file_path(), APP_VERSION);
+        if let Some(lnk) = start_menu_shortcut_path() {
+            if !lnk.exists() {
+                let _ = create_shortcut(&lnk, &target, "Searchify Desktop Search Widget");
+            }
+        }
+        let _ = write_uninstall_registry(&target, APP_VERSION);
+
+        let flag = format!("--updated-to={}", APP_VERSION);
+        if let Err(e) = spawn_exe(&target, &[&flag]) {
+            msg_box(APP_NAME, &e, MB_OK | MB_ICONERROR);
+            std::process::exit(1);
+        }
+        std::process::exit(0);
+    }
+
+    pub enum StartupOutcome {
+        ContinueInstalled { updated_to: Option<String> },
+        ContinuePortable,
+    }
+
+    pub fn startup_decision(args: &[String]) -> StartupOutcome {
+        if args.iter().any(|a| a == "--portable") {
+            return StartupOutcome::ContinuePortable;
+        }
+        let updated_to = args
+            .iter()
+            .find_map(|a| a.strip_prefix("--updated-to="))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        let Some(self_exe) = self_exe_path() else {
+            return StartupOutcome::ContinuePortable;
+        };
+        let target = installed_exe_path();
+        if same_windows_path(&self_exe, &target) {
+            cleanup_old_exe();
+            return StartupOutcome::ContinueInstalled { updated_to };
+        }
+
+        // Different path -> downloaded/portable copy. One file read + semver compare (no network/timers).
+        let installed_ver_opt = fs::read_to_string(version_file_path())
+            .ok()
+            .and_then(|txt| {
+                let raw = txt.trim().to_string();
+                SemVer::parse(&raw).map(|v| (raw, v))
+            });
+
+        let Some((inst_raw, inst_ver)) = installed_ver_opt else {
+            perform_first_install(&self_exe);
+        };
+
+        let self_ver = SemVer::parse(APP_VERSION).unwrap_or(SemVer { major: 0, minor: 0, patch: 0 });
+        match self_ver.cmp(&inst_ver) {
+            std::cmp::Ordering::Greater => {
+                perform_update(&self_exe);
+            }
+            std::cmp::Ordering::Equal => {
+                let shown = inst_raw.trim_start_matches(['v', 'V']);
+                msg_box(
+                    APP_NAME,
+                    &format!("Searchify v{} is already installed and up to date.", shown),
+                    MB_OK | MB_ICONINFORMATION,
+                );
+                std::process::exit(0);
+            }
+            std::cmp::Ordering::Less => {
+                let shown = inst_raw.trim_start_matches(['v', 'V']);
+                msg_box(
+                    APP_NAME,
+                    &format!("A newer version (v{}) is already installed. Run that one instead.", shown),
+                    MB_OK | MB_ICONINFORMATION,
+                );
+                std::process::exit(0);
+            }
+        }
+    }
+
+    pub fn run_uninstall() -> ! {
+        let confirm = msg_box(
+            "Uninstall Searchify",
+            "Are you sure you want to uninstall Searchify?",
+            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
+        );
+        if confirm != IDYES {
+            std::process::exit(0);
+        }
+        let del_settings = msg_box(
+            "Uninstall Searchify",
+            "Also delete your saved settings and logs (searchify.cfg, searchify.log)?\n\nChoose No to keep your settings.",
+            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
+        ) == IDYES;
+
+        signal_quit_and_wait(3000);
+
+        if let Some(lnk) = start_menu_shortcut_path() {
+            let _ = fs::remove_file(lnk);
+        }
+        if let Some(lnk) = desktop_shortcut_path() {
+            let _ = fs::remove_file(lnk);
+        }
+        win_startup::remove_all_run_values();
+        remove_uninstall_registry();
+
+        let dir = install_dir();
+        let target = installed_exe_path();
+        let _ = fs::remove_file(old_exe_path());
+        let _ = fs::remove_file(version_file_path());
+        let _ = fs::remove_file(dir.join("searchify_update.ok"));
+        if del_settings {
+            let _ = fs::remove_file(dir.join("searchify.cfg"));
+            let _ = fs::remove_file(dir.join("settings.json"));
+            let _ = fs::remove_file(dir.join("searchify.log"));
+            let _ = fs::remove_file(dir.join("searchify_diag.txt"));
+        }
+
+        let self_is_installed = self_exe_path()
+            .map(|p| same_windows_path(&p, &target))
+            .unwrap_or(false);
+
+        if self_is_installed {
+            // Delay delete of our own running image and attempt rmdir (succeeds only when empty).
+            let cmd_line = format!(
+                "ping -n 2 127.0.0.1 >nul & del /F /Q \"{}\" >nul 2>&1 & rmdir \"{}\" >nul 2>&1",
+                target.to_string_lossy(),
+                dir.to_string_lossy()
+            );
+            let mut cmd = Command::new("cmd");
+            cmd.args(["/C", &cmd_line])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            #[cfg(windows)]
+            cmd.creation_flags(CREATE_NO_WINDOW);
+            let _ = cmd.spawn();
+        } else {
+            let _ = fs::remove_file(&target);
+            let _ = fs::remove_dir(&dir);
+        }
+        std::process::exit(0);
+    }
+}
+
+// ---------- Improved Zero-Dep GitHub Online Updater (Reuses Native Self-Update Swap) ----------
+
 mod updater {
     use super::*;
 
@@ -3433,9 +4312,20 @@ mod updater {
         Idle,
         Checking,
         UpToDate,
-        Available { version: String, download_url: String, sha256_url: Option<String>, release_url: String },
+        Available {
+            version: String,
+            download_url: String,
+            sha256_url: Option<String>,
+            release_url: String,
+            notes_summary: String,
+        },
         Downloading { version: String },
-        ReadyToApply { version: String, tmp_path: PathBuf, verified_sha256: Option<String> },
+        ReadyToApply {
+            version: String,
+            tmp_path: PathBuf,
+            verified_sha256: Option<String>,
+            notes_summary: String,
+        },
         Error(String),
     }
 
@@ -3484,55 +4374,94 @@ mod updater {
         }
     }
 
-    pub fn health_marker_path() -> PathBuf {
-        exe_dir().join("searchify_update.ok")
-    }
-
-    pub fn mark_update_healthy() {
-        let _ = fs::write(health_marker_path(), b"ok");
-        log_diag("Post-update health check passed (process alive >2.8s).");
-    }
-
-    pub fn clear_health_marker() {
-        let _ = fs::remove_file(health_marker_path());
-    }
-
     pub fn cleanup_leftover() {
-        let p = exe_dir().join("searchify_update.tmp");
-        let _ = fs::remove_file(p);
-        let b = exe_dir().join("searchify_apply.bat");
-        let _ = fs::remove_file(b);
+        installer::cleanup_old_exe();
     }
 
-    fn parse_ver(s: &str) -> Vec<u32> {
-        s.trim()
-            .trim_start_matches(['v', 'V'])
-            .split(['-', '+'])
-            .next()
-            .unwrap_or("")
-            .split('.')
-            .filter_map(|p| p.parse::<u32>().ok())
-            .collect()
-    }
     fn is_newer(remote: &str, current: &str) -> bool {
-        let r = parse_ver(remote);
-        let c = parse_ver(current);
-        if r.is_empty() {
-            return false;
+        match (installer::SemVer::parse(remote), installer::SemVer::parse(current)) {
+            (Some(r), Some(c)) => r > c,
+            _ => false,
         }
-        let n = r.len().max(c.len());
-        for i in 0..n {
-            let rv = *r.get(i).unwrap_or(&0);
-            let cv = *c.get(i).unwrap_or(&0);
-            if rv != cv {
-                return rv > cv;
+    }
+
+    fn sanitize_ver_filename(v: &str) -> String {
+        let s: String = v
+            .trim()
+            .trim_start_matches(['v', 'V'])
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-' || *c == '_')
+            .collect();
+        if s.is_empty() { "latest".to_string() } else { s }
+    }
+
+    fn summarize_notes(body: &str) -> String {
+        let mut out = String::new();
+        for line in body.lines() {
+            let t = line.trim().trim_start_matches(['#', '-', '*', '>', ' ']).trim();
+            if t.is_empty() || t.starts_with("![") || t.starts_with("http") {
+                continue;
             }
+            out.push_str(t);
+            break;
         }
-        false
+        if out.chars().count() > 110 {
+            let truncated: String = out.chars().take(107).collect();
+            format!("{}...", truncated.trim_end())
+        } else {
+            out
+        }
     }
 
     fn is_allowed_github_url(url: &str) -> bool {
         url.starts_with("https://github.com/") || url.starts_with("https://objects.githubusercontent.com/")
+    }
+
+    fn pick_release_assets(json: &str) -> (String, Option<String>) {
+        let mut exe_urls: Vec<String> = Vec::new();
+        let mut sha_urls: Vec<String> = Vec::new();
+        let mut search = json;
+        while let Some(pos) = search.find("\"browser_download_url\"") {
+            let tail = &search[pos..];
+            if let Some(u) = json_str_val(tail, "browser_download_url") {
+                let low = u.to_ascii_lowercase();
+                if low.ends_with(".exe") {
+                    exe_urls.push(u);
+                } else if low.ends_with(".exe.sha256") || low.ends_with(".sha256") {
+                    sha_urls.push(u);
+                }
+            }
+            search = &tail[22..];
+        }
+        let target_arch = if cfg!(target_arch = "aarch64") {
+            "arm64"
+        } else if cfg!(target_arch = "x86") {
+            "x86"
+        } else {
+            "x64"
+        };
+        let dl = exe_urls
+            .iter()
+            .find(|u| {
+                let l = u.to_ascii_lowercase();
+                l.ends_with("/searchify.exe") || l.contains(&format!("searchify-{}.exe", target_arch))
+            })
+            .or_else(|| exe_urls.iter().find(|u| u.to_ascii_lowercase().contains("searchify")))
+            .or_else(|| exe_urls.first())
+            .cloned()
+            .unwrap_or_default();
+
+        let sha = if !dl.is_empty() {
+            let exact = format!("{}.sha256", dl).to_ascii_lowercase();
+            sha_urls
+                .iter()
+                .find(|u| u.to_ascii_lowercase() == exact)
+                .or_else(|| sha_urls.first())
+                .cloned()
+        } else {
+            sha_urls.first().cloned()
+        };
+        (dl, sha)
     }
 
     fn fetch_expected_sha256(sha_url: &str) -> Result<String, String> {
@@ -3563,11 +4492,12 @@ mod updater {
         }
     }
 
-    fn download_and_verify(url: &str, sha256_url: Option<&str>) -> Result<(PathBuf, Option<String>), String> {
+    fn download_and_verify(version: &str, url: &str, sha256_url: Option<&str>) -> Result<(PathBuf, Option<String>), String> {
         if !is_allowed_github_url(url) {
             return Err("Blocked non-GitHub download URL.".to_string());
         }
-        let tmp = exe_dir().join("searchify_update.tmp");
+        let tmp = std::env::temp_dir().join(format!("Searchify-update-{}.exe", sanitize_ver_filename(version)));
+        let _ = fs::remove_file(&tmp);
         let mut cmd = Command::new("curl.exe");
         cmd.args(["-fSL", "--max-time", "60", "-A", "Searchify-Updater", "-o", &tmp.to_string_lossy(), url])
             .stdin(Stdio::null())
@@ -3575,14 +4505,13 @@ mod updater {
             .stderr(Stdio::null());
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
-        let status = cmd
-            .status()
-            .map_err(|e| {
-                let m = format!("curl.exe failed: {}", e);
-                log_diag(&m);
-                m
-            })?;
+        let status = cmd.status().map_err(|e| {
+            let m = format!("curl.exe failed: {}", e);
+            log_diag(&m);
+            m
+        })?;
         if !status.success() {
+            let _ = fs::remove_file(&tmp);
             log_diag("Update download failed from GitHub Releases.");
             return Err("Download failed from GitHub Releases.".to_string());
         }
@@ -3635,35 +4564,70 @@ mod updater {
             state.set_phase(UpdatePhase::Checking);
             let api = format!("https://api.github.com/repos/{}/releases/latest", DEFAULT_GITHUB_REPO);
             let mut cmd = Command::new("curl.exe");
-            cmd.args(["-fsSL", "--max-time", "15", "-H", "Accept: application/vnd.github+json", "-A", "Searchify-Updater", &api])
-                .stdin(Stdio::null())
-                .stderr(Stdio::null());
+            cmd.args([
+                "-sSL",
+                "--max-time",
+                "15",
+                "-H",
+                "Accept: application/vnd.github+json",
+                "-A",
+                "Searchify-Updater",
+                "-w",
+                "\n%{http_code}",
+                &api,
+            ])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null());
             #[cfg(windows)]
             cmd.creation_flags(CREATE_NO_WINDOW);
             let out = cmd.output();
-            let text = match out {
+            let raw = match out {
                 Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).to_string(),
+                Ok(_) => {
+                    state.busy.store(false, Ordering::SeqCst);
+                    if startup_delay {
+                        state.set_phase(UpdatePhase::Idle);
+                    } else {
+                        state.set_phase(UpdatePhase::Error("Offline or could not reach GitHub Releases.".to_string()));
+                    }
+                    return;
+                }
                 Err(e) => {
                     log_diag(&format!("Update check spawn failed: {}", e));
                     state.busy.store(false, Ordering::SeqCst);
                     if startup_delay {
                         state.set_phase(UpdatePhase::Idle);
                     } else {
-                        state.set_phase(UpdatePhase::Error("Could not reach GitHub Releases.".to_string()));
-                    }
-                    return;
-                }
-                _ => {
-                    state.busy.store(false, Ordering::SeqCst);
-                    if startup_delay {
-                        state.set_phase(UpdatePhase::Idle);
-                    } else {
-                        state.set_phase(UpdatePhase::Error("Could not reach GitHub Releases.".to_string()));
+                        state.set_phase(UpdatePhase::Error("curl.exe unavailable on this system.".to_string()));
                     }
                     return;
                 }
             };
-            let tag = match json_str_val(&text, "tag_name") {
+            let (text, status_code) = match raw.rsplit_once('\n') {
+                Some((body, code)) => (body, code.trim().parse::<u16>().unwrap_or(0)),
+                None => (raw.as_str(), 0),
+            };
+            if status_code == 403 || status_code == 429 {
+                state.busy.store(false, Ordering::SeqCst);
+                state.set_phase(UpdatePhase::Error("GitHub API rate limit reached. Try again later.".to_string()));
+                return;
+            }
+            if status_code == 404 {
+                state.busy.store(false, Ordering::SeqCst);
+                state.set_phase(UpdatePhase::Error("No published release found yet.".to_string()));
+                return;
+            }
+            if status_code != 200 {
+                state.busy.store(false, Ordering::SeqCst);
+                if startup_delay {
+                    state.set_phase(UpdatePhase::Idle);
+                } else {
+                    state.set_phase(UpdatePhase::Error(format!("GitHub returned HTTP {}.", status_code)));
+                }
+                return;
+            }
+
+            let tag = match json_str_val(text, "tag_name") {
                 Some(t) => t,
                 None => {
                     state.busy.store(false, Ordering::SeqCst);
@@ -3671,22 +4635,11 @@ mod updater {
                     return;
                 }
             };
-            let html = json_str_val(&text, "html_url").unwrap_or_default();
-            let mut dl = String::new();
-            let mut sha_url: Option<String> = None;
-            let mut search = text.as_str();
-            while let Some(pos) = search.find("\"browser_download_url\"") {
-                let tail = &search[pos..];
-                if let Some(u) = json_str_val(tail, "browser_download_url") {
-                    let low = u.to_ascii_lowercase();
-                    if dl.is_empty() && low.ends_with(".exe") {
-                        dl = u;
-                    } else if sha_url.is_none() && (low.ends_with(".exe.sha256") || low.ends_with(".sha256")) {
-                        sha_url = Some(u);
-                    }
-                }
-                search = &tail[22..];
-            }
+            let html = json_str_val(text, "html_url").unwrap_or_default();
+            let notes_summary = json_str_val(text, "body")
+                .map(|b| summarize_notes(&b))
+                .unwrap_or_default();
+            let (dl, sha_url) = pick_release_assets(text);
 
             if !is_newer(&tag, APP_VERSION) {
                 state.busy.store(false, Ordering::SeqCst);
@@ -3695,10 +4648,15 @@ mod updater {
             }
             if auto_install && !dl.is_empty() {
                 state.set_phase(UpdatePhase::Downloading { version: tag.clone() });
-                match download_and_verify(&dl, sha_url.as_deref()) {
+                match download_and_verify(&tag, &dl, sha_url.as_deref()) {
                     Ok((tmp_path, verified_sha256)) => {
                         state.busy.store(false, Ordering::SeqCst);
-                        state.set_phase(UpdatePhase::ReadyToApply { version: tag, tmp_path, verified_sha256 });
+                        state.set_phase(UpdatePhase::ReadyToApply {
+                            version: tag,
+                            tmp_path,
+                            verified_sha256,
+                            notes_summary,
+                        });
                     }
                     Err(e) => {
                         state.busy.store(false, Ordering::SeqCst);
@@ -3712,21 +4670,33 @@ mod updater {
                     download_url: dl,
                     sha256_url: sha_url,
                     release_url: html,
+                    notes_summary,
                 });
             }
         });
     }
 
-    pub fn spawn_download(state: Arc<UpdateState>, version: String, url: String, sha256_url: Option<String>) {
+    pub fn spawn_download(
+        state: Arc<UpdateState>,
+        version: String,
+        url: String,
+        sha256_url: Option<String>,
+        notes_summary: String,
+    ) {
         if state.busy.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
             return;
         }
         thread::spawn(move || {
             state.set_phase(UpdatePhase::Downloading { version: version.clone() });
-            match download_and_verify(&url, sha256_url.as_deref()) {
+            match download_and_verify(&version, &url, sha256_url.as_deref()) {
                 Ok((tmp_path, verified_sha256)) => {
                     state.busy.store(false, Ordering::SeqCst);
-                    state.set_phase(UpdatePhase::ReadyToApply { version, tmp_path, verified_sha256 });
+                    state.set_phase(UpdatePhase::ReadyToApply {
+                        version,
+                        tmp_path,
+                        verified_sha256,
+                        notes_summary,
+                    });
                 }
                 Err(e) => {
                     state.busy.store(false, Ordering::SeqCst);
@@ -3736,76 +4706,24 @@ mod updater {
         });
     }
 
-    /// Backs up the running binary to `searchify.exe.bak`, atomically swaps the verified
-    /// temp file into place, launches with `--post-update-check` via a hidden detached
-    /// watchdog (CREATE_NO_WINDOW), and automatically rolls back to `.bak` if the new
-    /// binary exits abnormally within 3 seconds without writing its healthy marker.
-    pub fn launch_apply_script(tmp_path: &Path) -> Result<(), String> {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let exe_name = exe
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("searchify.exe")
-            .to_string();
-        let bak = exe_dir().join("searchify.exe.bak");
-        let health = health_marker_path();
-        let log = log_path();
-        let bat = exe_dir().join("searchify_apply.bat");
-        let script = format!(
-            "@echo off\r\n\
-setlocal\r\n\
-set \"EXE={}\"\r\n\
-set \"BAK={}\"\r\n\
-set \"TMP={}\"\r\n\
-set \"HEALTH={}\"\r\n\
-set \"LOG={}\"\r\n\
-ping -n 2 127.0.0.1 >nul\r\n\
-if not exist \"%TMP%\" (\r\n\
-  echo [update] temp binary missing >> \"%LOG%\"\r\n\
-  goto :cleanup\r\n\
-)\r\n\
-if exist \"%HEALTH%\" del /F /Q \"%HEALTH%\" >nul 2>&1\r\n\
-copy /Y \"%EXE%\" \"%BAK%\" >nul 2>&1\r\n\
-move /Y \"%TMP%\" \"%EXE%\" >nul 2>&1\r\n\
-if errorlevel 1 (\r\n\
-  echo [update] atomic swap failed >> \"%LOG%\"\r\n\
-  goto :cleanup\r\n\
-)\r\n\
-start \"\" \"%EXE%\" --post-update-check\r\n\
-ping -n 4 127.0.0.1 >nul\r\n\
-if exist \"%HEALTH%\" (\r\n\
-  del /F /Q \"%HEALTH%\" >nul 2>&1\r\n\
-  goto :cleanup\r\n\
-)\r\n\
-tasklist /FI \"IMAGENAME eq {}\" 2>nul | find /I \"{}\" >nul\r\n\
-if errorlevel 1 (\r\n\
-  echo [update] new binary exited within 3s without health marker; rolling back to .bak >> \"%LOG%\"\r\n\
-  if exist \"%BAK%\" (\r\n\
-    move /Y \"%BAK%\" \"%EXE%\" >nul 2>&1\r\n\
-    start \"\" \"%EXE%\"\r\n\
-  )\r\n\
-)\r\n\
-:cleanup\r\n\
-del \"%~f0\" >nul 2>&1\r\n",
-            exe.to_string_lossy(),
-            bak.to_string_lossy(),
-            tmp_path.to_string_lossy(),
-            health.to_string_lossy(),
-            log.to_string_lossy(),
-            exe_name,
-            exe_name,
-        );
-        let mut f = fs::File::create(&bat).map_err(|e| e.to_string())?;
-        f.write_all(script.as_bytes()).map_err(|e| e.to_string())?;
-        let mut cmd = Command::new("cmd");
-        cmd.args(["/C", &bat.to_string_lossy()])
-            .stdin(Stdio::null())
+    /// Launches the verified staged executable so the unified native self-updater performs the
+    /// swap via Local\Searchify.Quit + Searchify.exe.old + version.txt + "--updated-to" tray notice.
+    /// Zero batch scripts! In --portable mode, never silently installs into %LOCALAPPDATA%.
+    pub fn launch_native_update(tmp_path: &Path, is_portable: bool) -> Result<(), String> {
+        if is_portable {
+            return Err(format!("Portable mode: saved update to {}", tmp_path.display()));
+        }
+        if !tmp_path.is_file() {
+            return Err("Downloaded update binary is missing.".to_string());
+        }
+        let mut cmd = Command::new(tmp_path);
+        cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
         cmd.spawn().map_err(|e| {
-            let m = format!("Update apply launch failed: {}", e);
+            let m = format!("Update launch failed: {}", e);
             log_diag(&m);
             m
         })?;
@@ -5361,6 +6279,7 @@ enum ToggleId {
     RememberPosition,
     ShowInTaskbar,
     LaunchAtLogin,
+    DesktopShortcut,
     FastStartup,
     AdminStartupPriority,
     HighPriority,
@@ -5638,6 +6557,7 @@ struct App {
     settings_scrollbar_drag: Option<(i32, f32)>,
     settings_diag_msg: String,
     cfg_hot_reload_warn: usize,
+    is_portable: bool,
 
     // Single EVENT_SYSTEM_FOREGROUND hook for Show Desktop ("Progman" / "WorkerW")
     fg_hook: isize,
@@ -5769,6 +6689,7 @@ impl App {
             settings_scrollbar_drag: None,
             settings_diag_msg: String::new(),
             cfg_hot_reload_warn: LAST_CFG_WARNINGS.load(Ordering::Relaxed),
+            is_portable: false,
             fg_hook: 0,
             hotkey_hwnd: 0,
             hotkey_active: hotkey::HotkeyCombo::default(),
@@ -7638,16 +8559,23 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
         }
         WM_APP_UPDATE => {
             with_app(|app| {
-                if app.settings.auto_install_updates {
+                if app.settings.auto_install_updates && !app.is_portable {
                     if let Some((_v, tmp)) = app.updater.take_ready() {
-                        if updater::launch_apply_script(&tmp).is_ok() {
-                            app.save_widget_position_now();
-                            app.remove_desktop_fg_hook();
-                            app.destroy_hotkey_window();
-                            app.remove_tray_icon();
-                            app.close_settings();
-                            PostQuitMessage(0);
-                            return;
+                        match updater::launch_native_update(&tmp, app.is_portable) {
+                            Ok(()) => {
+                                app.save_widget_position_now();
+                                app.remove_desktop_fg_hook();
+                                app.destroy_hotkey_window();
+                                app.remove_tray_icon();
+                                compositor::destroy_blur_hwnd(&mut app.widget_blur_hwnd);
+                                compositor::destroy_blur_hwnd(&mut app.menu_blur_hwnd);
+                                app.close_settings();
+                                PostQuitMessage(0);
+                                return;
+                            }
+                            Err(e) => {
+                                app.updater.set_phase(updater::UpdatePhase::Error(e));
+                            }
                         }
                     }
                 }
@@ -8144,7 +9072,7 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                 }
                 TIMER_UPDATE_OK => {
                     KillTimer(hwnd, TIMER_UPDATE_OK);
-                    updater::mark_update_healthy();
+                    installer::cleanup_old_exe();
                 }
                 _ => {}
             }
@@ -8227,11 +9155,13 @@ fn register_class(hinst: HINSTANCE, name: &str, proc: WNDPROC, hicon: HICON, hic
 }
 
 fn main() {
-    // Handle headless CLI flags before creating any GUI window (zero flash)
+    // Handle headless CLI flags before creating any GUI window or acquiring mutex
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--uninstall") {
+        installer::run_uninstall();
+    }
     let mut is_diag = false;
     let mut diag_out: Option<PathBuf> = None;
-    let mut is_post_update = false;
     let mut i = 1usize;
     while i < args.len() {
         match args[i].as_str() {
@@ -8242,7 +9172,6 @@ fn main() {
                     i += 1;
                 }
             }
-            "--post-update-check" => is_post_update = true,
             _ => {}
         }
         i += 1;
@@ -8265,15 +9194,30 @@ fn main() {
         }
     }
 
+    // Portable self-installer / updater startup decision (one file read + semver compare; no network/timers)
+    let (is_portable, updated_to) = match installer::startup_decision(&args) {
+        installer::StartupOutcome::ContinueInstalled { updated_to } => (false, updated_to),
+        installer::StartupOutcome::ContinuePortable => (true, None),
+    };
+
+    // Single-instance mutex check (installed copy acquires Local\Searchify.SingleInstance + Local\Searchify.Quit)
+    let instance_guard = if !is_portable {
+        match installer::SingleInstanceGuard::acquire() {
+            Some(g) => Some(g),
+            None => std::process::exit(0),
+        }
+    } else {
+        None
+    };
+    let quit_event = instance_guard.as_ref().map(|g| g.quit_event).unwrap_or(0);
+
     enable_dpi_awareness();
     enable_dark_mode_menus();
     updater::cleanup_leftover();
-    if is_post_update {
-        updater::clear_health_marker();
-    }
 
     let hinst = unsafe { GetModuleHandleW(null()) };
-    let app = App::new(hinst);
+    let mut app = App::new(hinst);
+    app.is_portable = is_portable;
     let icon_lg = app.app_icon_lg;
     let icon_sm = app.app_icon_sm;
 
@@ -8317,6 +9261,9 @@ fn main() {
         app.position_bottom_left_work_area();
         app.updater.set_hwnd(hwnd);
         app.add_tray_icon();
+        if let Some(ref ver) = updated_to {
+            app.show_tray_balloon("Searchify Updated", &format!("Updated to v{}", ver.trim_start_matches(['v', 'V'])), false);
+        }
         if app.settings.hotkey_enabled {
             app.init_hotkey_window();
         }
@@ -8339,13 +9286,10 @@ fn main() {
             }
             // Lightweight config hot-reload metadata watcher (0 threads, ~1 stat per 1.2s)
             let _ = SetTimer(hwnd, TIMER_CONFIG_WATCH, 1200, 0);
-            if is_post_update {
-                let _ = SetTimer(hwnd, TIMER_UPDATE_OK, 2800, 0);
-            }
         }
         app.arm_sleep_timer();
 
-        if app.settings.auto_update {
+        if app.settings.auto_update && !app.is_portable {
             updater::spawn_check(app.updater.clone(), app.settings.auto_install_updates, true);
         }
     });
@@ -8353,14 +9297,43 @@ fn main() {
     // Trim initial startup working set right after first render for < 1 MB idle!
     trim_ram();
 
-    // Pure blocking kernel message loop — 0.00% CPU at idle!
+    // Pure blocking kernel message loop with Local\Searchify.Quit event wait — 0.00% CPU at idle!
     unsafe {
         let mut msg: MSG = zeroed();
-        while GetMessageW(&mut msg, 0, 0, 0) > 0 {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+        if quit_event != 0 {
+            'msg_loop: loop {
+                while PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) != 0 {
+                    if msg.message == WM_QUIT {
+                        break 'msg_loop;
+                    }
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                let wr = MsgWaitForMultipleObjects(1, &quit_event, 0, INFINITE, QS_ALLINPUT);
+                if wr == WAIT_OBJECT_0 {
+                    with_app(|app| {
+                        app.save_widget_position_now();
+                        app.remove_desktop_fg_hook();
+                        app.destroy_hotkey_window();
+                        app.remove_tray_icon();
+                        compositor::destroy_blur_hwnd(&mut app.widget_blur_hwnd);
+                        compositor::destroy_blur_hwnd(&mut app.menu_blur_hwnd);
+                        app.close_settings();
+                    });
+                    break 'msg_loop;
+                }
+                if wr == WAIT_FAILED {
+                    break 'msg_loop;
+                }
+            }
+        } else {
+            while GetMessageW(&mut msg, 0, 0, 0) > 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
         }
     }
+    drop(instance_guard);
 }
 
 // ---------- Part 4: Custom Dark Win32 Owner-Drawn Settings Window ----------
@@ -8370,6 +9343,7 @@ const SEARCH_INDEX: &[(&str, &str, SettingsTab)] = &[
     ("Refocus after search", "Keep keyboard focus inside the widget", SettingsTab::General),
     ("Open direct URLs", "Launch domains like github.com directly", SettingsTab::General),
     ("Launch with Windows", "Start automatically when you sign in", SettingsTab::General),
+    ("Desktop shortcut", "Place a Searchify shortcut on your desktop", SettingsTab::General),
     ("Fast startup", "Zero Explorer delay via HKCU Run", SettingsTab::General),
     ("Launch before other apps (needs administrator access)", "Priority startup via HKLM Run", SettingsTab::General),
     ("High process priority", "Above-normal Windows scheduling priority", SettingsTab::General),
@@ -8827,6 +9801,12 @@ impl App {
                         self.settings.launch_at_login = !self.settings.launch_at_login;
                         apply_startup = true;
                     }
+                    ToggleId::DesktopShortcut => {
+                        self.settings.desktop_shortcut = !self.settings.desktop_shortcut;
+                        let (ok, msg) = installer::sync_desktop_shortcut(self.settings.desktop_shortcut);
+                        self.settings_startup_ok = ok;
+                        self.settings_startup_msg = msg;
+                    }
                     ToggleId::FastStartup => {
                         self.settings.fast_startup = !self.settings.fast_startup;
                         if self.settings.fast_startup {
@@ -9036,9 +10016,9 @@ impl App {
                     self.repaint_settings_if_open();
                 }
                 BtnId::DownloadUpdate => {
-                    if let updater::UpdatePhase::Available { version, download_url, sha256_url, .. } = self.updater.phase() {
+                    if let updater::UpdatePhase::Available { version, download_url, sha256_url, notes_summary, .. } = self.updater.phase() {
                         if !download_url.is_empty() {
-                            updater::spawn_download(self.updater.clone(), version, download_url, sha256_url);
+                            updater::spawn_download(self.updater.clone(), version, download_url, sha256_url, notes_summary);
                             self.repaint_settings_if_open();
                         }
                     }
@@ -9057,15 +10037,21 @@ impl App {
                 }
                 BtnId::ApplyUpdateNow => {
                     if let Some((_v, tmp)) = self.updater.take_ready() {
-                        if updater::launch_apply_script(&tmp).is_ok() {
-                            self.save_widget_position_now();
-                            self.remove_desktop_fg_hook();
-                            self.destroy_hotkey_window();
-                            self.remove_tray_icon();
-                            compositor::destroy_blur_hwnd(&mut self.widget_blur_hwnd);
-                            compositor::destroy_blur_hwnd(&mut self.menu_blur_hwnd);
-                            self.close_settings();
-                            unsafe { PostQuitMessage(0); }
+                        match updater::launch_native_update(&tmp, self.is_portable) {
+                            Ok(()) => {
+                                self.save_widget_position_now();
+                                self.remove_desktop_fg_hook();
+                                self.destroy_hotkey_window();
+                                self.remove_tray_icon();
+                                compositor::destroy_blur_hwnd(&mut self.widget_blur_hwnd);
+                                compositor::destroy_blur_hwnd(&mut self.menu_blur_hwnd);
+                                self.close_settings();
+                                unsafe { PostQuitMessage(0); }
+                            }
+                            Err(e) => {
+                                self.updater.set_phase(updater::UpdatePhase::Error(e));
+                                self.repaint_settings_if_open();
+                            }
                         }
                     }
                 }
@@ -9117,12 +10103,14 @@ impl App {
                         self.settings_reset_confirm = false;
                         // Preserve startup & updater settings per v1.1/v1.2 contract
                         let keep_login = self.settings.launch_at_login;
+                        let keep_desktop = self.settings.desktop_shortcut;
                         let keep_fast = self.settings.fast_startup;
                         let keep_admin = self.settings.admin_startup_priority;
                         let keep_upd = self.settings.auto_update;
                         let keep_auto_inst = self.settings.auto_install_updates;
                         let mut fresh = Settings::default();
                         fresh.launch_at_login = keep_login;
+                        fresh.desktop_shortcut = keep_desktop;
                         fresh.fast_startup = keep_fast;
                         fresh.admin_startup_priority = keep_admin;
                         fresh.auto_update = keep_upd;
@@ -9581,17 +10569,18 @@ impl App {
 
                     section_hdr!("Startup & Performance");
                     let extra_msg_h = if self.settings_startup_msg.is_empty() { 0.0 } else { s(26.0) };
-                    let cy = card_bg!(row_h * 6.0 + extra_msg_h);
+                    let cy = card_bg!(row_h * 7.0 + extra_msg_h);
                     toggle_row!(cy, "Launch with Windows", "Start Searchify automatically on login", self.settings.launch_at_login, ToggleId::LaunchAtLogin, true);
-                    toggle_row!(cy + row_h, "Fast startup", "Uses HKCU Run with zero Explorer delay", self.settings.fast_startup, ToggleId::FastStartup, true);
-                    toggle_row!(cy + row_h * 2.0, "Launch before other apps (needs administrator access)", "Writes HKLM Run for earliest login start", self.settings.admin_startup_priority, ToggleId::AdminStartupPriority, true);
-                    toggle_row!(cy + row_h * 3.0, "High process priority", "Use above-normal Windows CPU scheduling", self.settings.high_priority, ToggleId::HighPriority, true);
-                    toggle_row!(cy + row_h * 4.0, "Sleep when idle", "Trim working set under 1 MB when unfocused", self.settings.sleep_when_idle, ToggleId::SleepWhenIdle, true);
-                    slider_row!(cy + row_h * 5.0, "Idle sleep delay", SliderId::SleepAfterSecs, !self.settings_startup_msg.is_empty());
-                    if !self.settings_startup_msg.is_empty() && in_view(cy + row_h * 6.0, extra_msg_h) {
+                    toggle_row!(cy + row_h, "Desktop shortcut", "Place a Searchify.lnk shortcut on your desktop", self.settings.desktop_shortcut, ToggleId::DesktopShortcut, true);
+                    toggle_row!(cy + row_h * 2.0, "Fast startup", "Uses HKCU Run with zero Explorer delay", self.settings.fast_startup, ToggleId::FastStartup, true);
+                    toggle_row!(cy + row_h * 3.0, "Launch before other apps (needs administrator access)", "Writes HKLM Run for earliest login start", self.settings.admin_startup_priority, ToggleId::AdminStartupPriority, true);
+                    toggle_row!(cy + row_h * 4.0, "High process priority", "Use above-normal Windows CPU scheduling", self.settings.high_priority, ToggleId::HighPriority, true);
+                    toggle_row!(cy + row_h * 5.0, "Sleep when idle", "Trim working set under 1 MB when unfocused", self.settings.sleep_when_idle, ToggleId::SleepWhenIdle, true);
+                    slider_row!(cy + row_h * 6.0, "Idle sleep delay", SliderId::SleepAfterSecs, !self.settings_startup_msg.is_empty());
+                    if !self.settings_startup_msg.is_empty() && in_view(cy + row_h * 7.0, extra_msg_h) {
                         self.settings_canvas.draw_text_opaque(
                             (cx0 + s(14.0)) as i32,
-                            (cy + row_h * 6.0) as i32,
+                            (cy + row_h * 7.0) as i32,
                             (max_cw - s(28.0)) as i32,
                             extra_msg_h as i32,
                             &self.settings_startup_msg,
@@ -9600,27 +10589,41 @@ impl App {
                             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
                         );
                     }
-                    y += row_h * 6.0 + extra_msg_h + s(18.0);
+                    y += row_h * 7.0 + extra_msg_h + s(18.0);
 
                     section_hdr!("Updates (kercix1/searchify)");
                     let phase = self.updater.phase();
                     let status_h = s(52.0);
                     let cy = card_bg!(row_h * 2.0 + status_h);
-                    toggle_row!(cy, "Check for updates on launch", "Checks GitHub Releases silently in background", self.settings.auto_update, ToggleId::AutoUpdate, true);
-                    toggle_row!(cy + row_h, "Auto-download & install updates", "Replaces searchify.exe cleanly when ready", self.settings.auto_install_updates, ToggleId::AutoInstallUpdates, true);
+                    toggle_row!(cy, "Check for updates on launch", "Checks GitHub Releases silently (skipped in --portable)", self.settings.auto_update, ToggleId::AutoUpdate, true);
+                    toggle_row!(cy + row_h, "Auto-download & install updates", "Uses native safe swap & version.txt updater", self.settings.auto_install_updates, ToggleId::AutoInstallUpdates, true);
                     let sy = cy + row_h * 2.0;
                     if in_view(sy, status_h) {
                         let status_txt = match &phase {
-                            updater::UpdatePhase::Idle => format!("Installed: {}  ·  Source: {}", APP_VERSION_LABEL, DEFAULT_GITHUB_REPO),
+                            updater::UpdatePhase::Idle => {
+                                if self.is_portable {
+                                    format!("Portable: {}  ·  Source: {}", APP_VERSION_LABEL, DEFAULT_GITHUB_REPO)
+                                } else {
+                                    format!("Installed: {}  ·  Source: {}", APP_VERSION_LABEL, DEFAULT_GITHUB_REPO)
+                                }
+                            }
                             updater::UpdatePhase::Checking => "Checking GitHub Releases...".to_string(),
                             updater::UpdatePhase::UpToDate => format!("Up to date ({})", APP_VERSION_LABEL),
-                            updater::UpdatePhase::Available { version, .. } => format!("Update available: {}", version),
+                            updater::UpdatePhase::Available { version, notes_summary, .. } => {
+                                if notes_summary.is_empty() {
+                                    format!("Update available: {}", version)
+                                } else {
+                                    format!("{} available · {}", version, notes_summary)
+                                }
+                            }
                             updater::UpdatePhase::Downloading { version } => format!("Downloading {}...", version),
                             updater::UpdatePhase::ReadyToApply { version, verified_sha256, .. } => {
-                                if verified_sha256.is_some() {
+                                if self.is_portable {
+                                    format!("{} saved to Temp (portable mode).", version)
+                                } else if verified_sha256.is_some() {
                                     format!("{} verified (SHA-256) and ready to install.", version)
                                 } else {
-                                    format!("{} downloaded (PE checked) and ready to install.", version)
+                                    format!("{} downloaded (PE checked, no .sha256) and ready.", version)
                                 }
                             }
                             updater::UpdatePhase::Error(e) => e.clone(),
@@ -9642,7 +10645,7 @@ impl App {
                                 chip_btn!(cx0 + max_cw - s(106.0), by, s(92.0), bh, "Download", true, HitKind::Button(BtnId::DownloadUpdate));
                                 chip_btn!(cx0 + max_cw - s(198.0), by, s(86.0), bh, "Release", false, HitKind::Button(BtnId::OpenReleasePage));
                             }
-                            updater::UpdatePhase::ReadyToApply { .. } => {
+                            updater::UpdatePhase::ReadyToApply { .. } if !self.is_portable => {
                                 chip_btn!(cx0 + max_cw - s(134.0), by, s(120.0), bh, "Update & Restart", true, HitKind::Button(BtnId::ApplyUpdateNow));
                             }
                             _ => {
