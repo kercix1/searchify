@@ -1035,6 +1035,109 @@ fn choose_color_dialog(owner: HWND, current: u32) -> Option<u32> {
     }
 }
 
+#[repr(C)]
+struct OPENFILENAMEW {
+    l_struct_size: u32,
+    hwnd_owner: HWND,
+    h_instance: HINSTANCE,
+    lpstr_filter: *const u16,
+    lpstr_custom_filter: *mut u16,
+    n_max_custom_filter: u32,
+    n_filter_index: u32,
+    lpstr_file: *mut u16,
+    n_max_file: u32,
+    lpstr_file_title: *mut u16,
+    n_max_file_title: u32,
+    lpstr_initial_dir: *const u16,
+    lpstr_title: *const u16,
+    flags: u32,
+    n_file_offset: u16,
+    n_file_extension: u16,
+    lpstr_def_ext: *const u16,
+    l_cust_data: isize,
+    lpfn_hook: usize,
+    lp_template_name: *const u16,
+    pv_reserved: *mut std::ffi::c_void,
+    dw_reserved: u32,
+    flags_ex: u32,
+}
+
+const OFN_OVERWRITEPROMPT: u32 = 0x0000_0002;
+const OFN_HIDEREADONLY: u32 = 0x0000_0004;
+const OFN_NOCHANGEDIR: u32 = 0x0000_0008;
+const OFN_PATHMUSTEXIST: u32 = 0x0000_0800;
+const OFN_FILEMUSTEXIST: u32 = 0x0000_1000;
+const OFN_EXPLORER: u32 = 0x0008_0000;
+
+fn pick_backup_file_dialog(owner: HWND, save: bool) -> Option<PathBuf> {
+    unsafe {
+        let hmod = LoadLibraryA(b"comdlg32.dll\0".as_ptr());
+        if hmod == 0 {
+            return None;
+        }
+        let proc_name = if save {
+            b"GetSaveFileNameW\0".as_ptr()
+        } else {
+            b"GetOpenFileNameW\0".as_ptr()
+        };
+        let fptr = GetProcAddress(hmod, proc_name);
+        if fptr == 0 {
+            return None;
+        }
+        let f: extern "system" fn(*mut OPENFILENAMEW) -> i32 = std::mem::transmute(fptr);
+
+        let mut file_buf = vec![0u16; 1024];
+        if save {
+            let def_name = "searchify-backup.cfg";
+            for (i, u) in def_name.encode_utf16().enumerate() {
+                if i + 1 < file_buf.len() {
+                    file_buf[i] = u;
+                }
+            }
+        }
+        let filter: Vec<u16> = "Searchify Backup (*.cfg)\0*.cfg\0All Files (*.*)\0*.*\0\0"
+            .encode_utf16()
+            .collect();
+        let title = to_wide(if save { "Save Searchify Backup" } else { "Restore Searchify Backup" });
+        let def_ext = to_wide("cfg");
+
+        let mut ofn: OPENFILENAMEW = zeroed();
+        ofn.l_struct_size = size_of::<OPENFILENAMEW>() as u32;
+        ofn.hwnd_owner = owner;
+        ofn.lpstr_filter = filter.as_ptr();
+        ofn.n_filter_index = 1;
+        ofn.lpstr_file = file_buf.as_mut_ptr();
+        ofn.n_max_file = file_buf.len() as u32;
+        ofn.lpstr_title = title.as_ptr();
+        ofn.lpstr_def_ext = def_ext.as_ptr();
+        ofn.flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | if save {
+            OFN_OVERWRITEPROMPT
+        } else {
+            OFN_FILEMUSTEXIST | OFN_HIDEREADONLY
+        };
+
+        if f(&mut ofn) != 0 {
+            let end = file_buf.iter().position(|&c| c == 0).unwrap_or(file_buf.len());
+            let s = String::from_utf16_lossy(&file_buf[..end]);
+            if s.trim().is_empty() {
+                None
+            } else {
+                Some(PathBuf::from(s))
+            }
+        } else {
+            None
+        }
+    }
+}
+
+fn pick_backup_save_path(owner: HWND) -> Option<PathBuf> {
+    pick_backup_file_dialog(owner, true)
+}
+
+fn pick_backup_open_path(owner: HWND) -> Option<PathBuf> {
+    pick_backup_file_dialog(owner, false)
+}
+
 // ---------- App Icon Generator (shared for Tray + Window) ----------
 
 fn render_app_icon_rgba(size: u32) -> Vec<u8> {
@@ -4572,12 +4675,12 @@ mod installer {
             }
             let res = installer_ui::show(installer_ui::SetupMode::Install {
                 new_ver: APP_VERSION.to_string(),
-                install_dir: install_dir().to_string_lossy().to_string(),
             });
             if !res.accepted {
                 std::process::exit(0);
             }
-            perform_first_install(&self_exe, res.opt_start_menu, res.opt_desktop, res.opt_login);
+            // Start Menu shortcut is added automatically; no desktop shortcut; startup toggle defaults ON.
+            perform_first_install(&self_exe, true, false, res.opt_login);
         };
 
         let shown = inst_raw.trim_start_matches(['v', 'V']).to_string();
@@ -4588,7 +4691,6 @@ mod installer {
                     let res = installer_ui::show(installer_ui::SetupMode::Update {
                         old_ver: shown,
                         new_ver: APP_VERSION.to_string(),
-                        install_dir: install_dir().to_string_lossy().to_string(),
                     });
                     if !res.accepted {
                         std::process::exit(0);
@@ -4599,15 +4701,12 @@ mod installer {
             std::cmp::Ordering::Equal => {
                 let _ = installer_ui::show(installer_ui::SetupMode::AlreadyCurrent {
                     version: shown,
-                    exe_path: target.to_string_lossy().to_string(),
                 });
                 std::process::exit(0);
             }
             std::cmp::Ordering::Less => {
                 let _ = installer_ui::show(installer_ui::SetupMode::Older {
                     installed_ver: shown,
-                    this_ver: APP_VERSION.to_string(),
-                    exe_path: target.to_string_lossy().to_string(),
                 });
                 std::process::exit(0);
             }
@@ -4624,7 +4723,6 @@ mod installer {
 
         let res = installer_ui::show(installer_ui::SetupMode::Uninstall {
             version: installed_ver,
-            install_dir: install_dir().to_string_lossy().to_string(),
         });
         if !res.accepted {
             std::process::exit(0);
@@ -4692,17 +4790,15 @@ mod installer_ui {
     const DANGER_RED_HOVER: u32 = rgb(246, 86, 86);
 
     pub enum SetupMode {
-        Install { new_ver: String, install_dir: String },
-        Update { old_ver: String, new_ver: String, install_dir: String },
-        AlreadyCurrent { version: String, exe_path: String },
-        Older { installed_ver: String, this_ver: String, exe_path: String },
-        Uninstall { version: String, install_dir: String },
+        Install { new_ver: String },
+        Update { old_ver: String, new_ver: String },
+        AlreadyCurrent { version: String },
+        Older { installed_ver: String },
+        Uninstall { version: String },
     }
 
     pub struct SetupResult {
         pub accepted: bool,
-        pub opt_start_menu: bool,
-        pub opt_desktop: bool,
         pub opt_login: bool,
         pub opt_delete_data: bool,
     }
@@ -4711,9 +4807,7 @@ mod installer_ui {
         fn default() -> Self {
             Self {
                 accepted: false,
-                opt_start_menu: true,
-                opt_desktop: false,
-                opt_login: false,
+                opt_login: true,
                 opt_delete_data: false,
             }
         }
@@ -4724,8 +4818,6 @@ mod installer_ui {
         Close,
         Cancel,
         Primary,
-        ToggleStartMenu,
-        ToggleDesktop,
         ToggleLogin,
         ToggleDeleteData,
     }
@@ -4750,19 +4842,17 @@ mod installer_ui {
         body: HFONT,
         body_bold: HFONT,
         small: HFONT,
-        mono_sm: HFONT,
     }
 
     impl SetupFonts {
         fn create(dpi: f32) -> Self {
             let px = |v: f32| (v * dpi).round() as i32;
             Self {
-                title: win32_ext::make_font("Segoe UI", px(17.0), 600, true),
+                title: win32_ext::make_font("Segoe UI", px(17.5), 600, true),
                 heading: win32_ext::make_font("Segoe UI", px(14.5), 600, true),
                 body: win32_ext::make_font("Segoe UI", px(13.0), 400, true),
                 body_bold: win32_ext::make_font("Segoe UI", px(13.0), 600, true),
-                small: win32_ext::make_font("Segoe UI", px(11.5), 400, true),
-                mono_sm: win32_ext::make_font("Consolas", px(11.0), 400, true),
+                small: win32_ext::make_font("Segoe UI", px(12.0), 400, true),
             }
         }
         fn destroy(&mut self) {
@@ -4771,7 +4861,6 @@ mod installer_ui {
             win32_ext::delete_font(&mut self.body);
             win32_ext::delete_font(&mut self.body_bold);
             win32_ext::delete_font(&mut self.small);
-            win32_ext::delete_font(&mut self.mono_sm);
         }
     }
 
@@ -4798,11 +4887,11 @@ mod installer_ui {
 
     fn logical_size(mode: &SetupMode) -> (f32, f32) {
         match mode {
-            SetupMode::Install { .. } => (468.0, 428.0),
-            SetupMode::Update { .. } => (468.0, 354.0),
-            SetupMode::AlreadyCurrent { .. } => (448.0, 294.0),
-            SetupMode::Older { .. } => (448.0, 302.0),
-            SetupMode::Uninstall { .. } => (468.0, 330.0),
+            SetupMode::Install { .. } => (432.0, 286.0),
+            SetupMode::Update { .. } => (432.0, 292.0),
+            SetupMode::AlreadyCurrent { .. } => (416.0, 250.0),
+            SetupMode::Older { .. } => (416.0, 258.0),
+            SetupMode::Uninstall { .. } => (432.0, 286.0),
         }
     }
 
@@ -4832,19 +4921,15 @@ mod installer_ui {
 
         st.hits.clear();
 
-        // Dark background matching Searchify Settings
         st.canvas.fill_opaque(CONTENT_BG);
-
-        // Subtle outer border sheen (complementing DWM rounded border)
         st.canvas.stroke_round_rect(0.5, 0.5, w - 1.0, h - 1.0, s(8.0), 1.0, rgb(58, 58, 62), 0.7);
 
-        // Header strip
-        let hdr_h = s(56.0);
+        // Simple clean header
+        let hdr_h = s(54.0);
         st.canvas.fill_rect(0.0, 0.0, w, hdr_h, SIDEBAR_BG, 1.0);
         st.canvas.fill_rect(0.0, hdr_h - 1.0, w, 1.0, DIVIDER_COL, 1.0);
 
-        // Searchify signature badge in header
-        let ic_cx = pad_x + s(15.0);
+        let ic_cx = pad_x + s(14.0);
         let ic_cy = hdr_h * 0.5;
         let badge_ring = match st.mode {
             SetupMode::Uninstall { .. } => rgb(130, 56, 56),
@@ -4852,19 +4937,13 @@ mod installer_ui {
             SetupMode::Older { .. } => rgb(156, 114, 52),
             _ => rgb(76, 76, 84),
         };
-        st.canvas.fill_circle(ic_cx, ic_cy, s(15.0), rgb(28, 28, 32), 1.0);
-        st.canvas.stroke_circle(ic_cx, ic_cy, s(15.0), 1.25, badge_ring, 1.0);
-        st.canvas.icon_search(ic_cx, ic_cy, s(15.5), rgb(236, 236, 240), 1.0);
+        st.canvas.fill_circle(ic_cx, ic_cy, s(14.0), rgb(28, 28, 32), 1.0);
+        st.canvas.stroke_circle(ic_cx, ic_cy, s(14.0), 1.25, badge_ring, 1.0);
+        st.canvas.icon_search(ic_cx, ic_cy, s(14.5), rgb(236, 236, 240), 1.0);
 
-        let hdr_title = match st.mode {
-            SetupMode::Install { .. } => "Searchify Setup",
-            SetupMode::Update { .. } => "Update Searchify",
-            SetupMode::AlreadyCurrent { .. } => "Searchify",
-            SetupMode::Older { .. } => "Searchify",
-            SetupMode::Uninstall { .. } => "Uninstall Searchify",
-        };
+        let hdr_title = "Searchify";
         let (title_w, _) = st.canvas.measure_text(st.fonts.heading, hdr_title);
-        let tx = pad_x + s(40.0);
+        let tx = pad_x + s(38.0);
         st.canvas.draw_text_opaque(
             tx as i32,
             0,
@@ -4876,13 +4955,12 @@ mod installer_ui {
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
 
-        // Header version pill
         let ver_badge = match &st.mode {
-            SetupMode::Install { new_ver, .. } => format!("v{}", new_ver),
+            SetupMode::Install { new_ver } => format!("v{}", new_ver),
             SetupMode::Update { new_ver, .. } => format!("v{}", new_ver),
-            SetupMode::AlreadyCurrent { version, .. } => format!("v{}", version),
-            SetupMode::Older { installed_ver, .. } => format!("v{}", installed_ver),
-            SetupMode::Uninstall { version, .. } => format!("v{}", version),
+            SetupMode::AlreadyCurrent { version } => format!("v{}", version),
+            SetupMode::Older { installed_ver } => format!("v{}", installed_ver),
+            SetupMode::Uninstall { version } => format!("v{}", version),
         };
         let (b_bg, b_fg, b_br) = match st.mode {
             SetupMode::Uninstall { .. } => (rgb(62, 34, 34), rgb(255, 168, 168), rgb(110, 48, 48)),
@@ -4904,7 +4982,6 @@ mod installer_ui {
             dpi,
         );
 
-        // Header close button (matches Settings window)
         let cls_w = s(46.0);
         let cls_x = w - cls_w;
         if st.hover == Some(HitAction::Close) {
@@ -4919,143 +4996,92 @@ mod installer_ui {
         st.canvas.fill_rect(0.0, footer_y, w, footer_h, SIDEBAR_BG, 1.0);
         st.canvas.fill_rect(0.0, footer_y, w, 1.0, DIVIDER_COL, 1.0);
 
-        // Helper closure for card
         let draw_card = |canvas: &mut Canvas, y: f32, ch_card: f32| {
             canvas.fill_round_rect(pad_x, y, content_w, ch_card, s(10.0), CARD_BG, 1.0);
             canvas.stroke_round_rect(pad_x, y, content_w, ch_card, s(10.0), 1.0, CARD_BORDER, 1.0);
         };
 
-        let mut y = hdr_h + s(20.0);
+        let mut y = hdr_h + s(24.0);
 
         match &st.mode {
-            SetupMode::Install { new_ver, install_dir } => {
+            SetupMode::Install { .. } => {
                 st.canvas.draw_text_opaque(
-                    pad_x as i32, y as i32, content_w as i32, s(24.0) as i32,
-                    "Ready to install Searchify",
+                    pad_x as i32, y as i32, content_w as i32, s(26.0) as i32,
+                    "Install Searchify",
                     st.fonts.title, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                 );
-                y += s(26.0);
+                y += s(28.0);
                 st.canvas.draw_text_opaque(
                     pad_x as i32, y as i32, content_w as i32, s(20.0) as i32,
-                    &format!("Installs v{} for your Windows user — no administrator rights needed.", new_ver),
-                    st.fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-                );
-                y += s(30.0);
-
-                // Options card with native Settings-style toggles
-                let row_h = s(48.0);
-                draw_card(&mut st.canvas, y, row_h * 3.0);
-
-                let rows: [(&str, &str, bool, HitAction); 3] = [
-                    ("Start Menu shortcut", "Adds Searchify to your Start Menu programs", st.result.opt_start_menu, HitAction::ToggleStartMenu),
-                    ("Desktop shortcut", "Place a Searchify shortcut on your Desktop", st.result.opt_desktop, HitAction::ToggleDesktop),
-                    ("Launch with Windows", "Start automatically when you sign in", st.result.opt_login, HitAction::ToggleLogin),
-                ];
-                let tw = s(38.0);
-                let th = s(22.0);
-                for (i, (label, sub, on, act)) in rows.iter().enumerate() {
-                    let ry = y + row_h * i as f32;
-                    if i > 0 {
-                        st.canvas.fill_rect(pad_x + s(14.0), ry, content_w - s(28.0), 1.0, DIVIDER_COL, 1.0);
-                    }
-                    if st.hover == Some(*act) {
-                        st.canvas.fill_round_rect(pad_x + s(2.0), ry + s(2.0), content_w - s(4.0), row_h - s(4.0), s(8.0), rgb(48, 48, 52), 1.0);
-                    }
-                    st.canvas.draw_text_opaque(
-                        (pad_x + s(14.0)) as i32, (ry + s(7.0)) as i32, (content_w - s(76.0)) as i32, s(18.0) as i32,
-                        label, st.fonts.body_bold, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-                    );
-                    st.canvas.draw_text_opaque(
-                        (pad_x + s(14.0)) as i32, (ry + s(25.0)) as i32, (content_w - s(76.0)) as i32, s(16.0) as i32,
-                        sub, st.fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-                    );
-                    st.canvas.draw_toggle(pad_x + content_w - s(14.0) - tw, ry + (row_h - th) * 0.5, tw, th, *on, ACCENT_BLUE);
-                    st.hits.push(SetupHit { x: pad_x, y: ry, w: content_w, h: row_h, action: *act });
-                }
-                y += row_h * 3.0 + s(14.0);
-
-                // Location card
-                let loc_h = s(54.0);
-                draw_card(&mut st.canvas, y, loc_h);
-                st.canvas.icon_folder(pad_x + s(24.0), y + loc_h * 0.5, s(17.0), ACCENT_BLUE, 0.95);
-                st.canvas.draw_text_opaque(
-                    (pad_x + s(44.0)) as i32, (y + s(8.0)) as i32, (content_w - s(56.0)) as i32, s(16.0) as i32,
-                    "Install location", st.fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-                );
-                st.canvas.draw_text_opaque(
-                    (pad_x + s(44.0)) as i32, (y + s(26.0)) as i32, (content_w - s(56.0)) as i32, s(18.0) as i32,
-                    install_dir, st.fonts.mono_sm, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-                );
-            }
-            SetupMode::Update { old_ver, new_ver, install_dir } => {
-                st.canvas.draw_text_opaque(
-                    pad_x as i32, y as i32, content_w as i32, s(24.0) as i32,
-                    "A newer version is ready",
-                    st.fonts.title, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-                );
-                y += s(26.0);
-                st.canvas.draw_text_opaque(
-                    pad_x as i32, y as i32, content_w as i32, s(20.0) as i32,
-                    "Your settings and preferences will stay completely untouched.",
+                    "Ready to use in just a second.",
                     st.fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                 );
-                y += s(30.0);
+                y += s(34.0);
 
-                // Version transition card
+                // Single simple consumer toggle: Start with Windows (ticked ON by default)
+                let row_h = s(58.0);
+                draw_card(&mut st.canvas, y, row_h);
+                if st.hover == Some(HitAction::ToggleLogin) {
+                    st.canvas.fill_round_rect(pad_x + s(2.0), y + s(2.0), content_w - s(4.0), row_h - s(4.0), s(8.0), rgb(48, 48, 52), 1.0);
+                }
+                let tw = s(40.0);
+                let th = s(22.0);
+                st.canvas.draw_text_opaque(
+                    (pad_x + s(16.0)) as i32, (y + s(10.0)) as i32, (content_w - s(80.0)) as i32, s(18.0) as i32,
+                    "Start with Windows", st.fonts.body_bold, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                );
+                st.canvas.draw_text_opaque(
+                    (pad_x + s(16.0)) as i32, (y + s(30.0)) as i32, (content_w - s(80.0)) as i32, s(18.0) as i32,
+                    "Ready whenever you sign in", st.fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                );
+                st.canvas.draw_toggle(pad_x + content_w - s(16.0) - tw, y + (row_h - th) * 0.5, tw, th, st.result.opt_login, ACCENT_BLUE);
+                st.hits.push(SetupHit { x: pad_x, y, w: content_w, h: row_h, action: HitAction::ToggleLogin });
+            }
+            SetupMode::Update { old_ver, new_ver } => {
+                st.canvas.draw_text_opaque(
+                    pad_x as i32, y as i32, content_w as i32, s(26.0) as i32,
+                    "Update ready",
+                    st.fonts.title, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                );
+                y += s(28.0);
+                st.canvas.draw_text_opaque(
+                    pad_x as i32, y as i32, content_w as i32, s(20.0) as i32,
+                    "Your settings will stay just as you left them.",
+                    st.fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                );
+                y += s(34.0);
+
                 let ver_card_h = s(64.0);
                 draw_card(&mut st.canvas, y, ver_card_h);
                 let pill_h = s(28.0);
                 let py = y + (ver_card_h - pill_h) * 0.5;
-                let w_old = draw_pill_badge(&mut st.canvas, st.fonts.body_bold, pad_x + s(16.0), py, pill_h, &format!("v{}", old_ver), rgb(52, 52, 56), TEXT_MUTED, CARD_BORDER, dpi);
-                let ax = pad_x + s(16.0) + w_old + s(12.0);
+                let w_old = draw_pill_badge(&mut st.canvas, st.fonts.body_bold, pad_x + s(18.0), py, pill_h, &format!("v{}", old_ver), rgb(52, 52, 56), TEXT_MUTED, CARD_BORDER, dpi);
+                let ax = pad_x + s(18.0) + w_old + s(12.0);
                 st.canvas.draw_text_opaque(ax as i32, py as i32, s(22.0) as i32, pill_h as i32, "→", st.fonts.heading, TEXT_MUTED, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 draw_pill_badge(&mut st.canvas, st.fonts.body_bold, ax + s(32.0), py, pill_h, &format!("v{}", new_ver), rgb(26, 48, 76), rgb(146, 202, 255), rgb(48, 98, 160), dpi);
                 st.canvas.draw_text_opaque(
-                    (pad_x + content_w - s(134.0)) as i32, y as i32, s(120.0) as i32, ver_card_h as i32,
-                    "Upgrade", st.fonts.small, STATUS_GREEN, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-                );
-                y += ver_card_h + s(14.0);
-
-                let info_h = s(60.0);
-                draw_card(&mut st.canvas, y, info_h);
-                st.canvas.icon_folder(pad_x + s(24.0), y + s(20.0), s(16.0), ACCENT_BLUE, 0.95);
-                st.canvas.draw_text_opaque(
-                    (pad_x + s(44.0)) as i32, (y + s(10.0)) as i32, (content_w - s(58.0)) as i32, s(18.0) as i32,
-                    install_dir, st.fonts.mono_sm, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-                );
-                st.canvas.draw_text_opaque(
-                    (pad_x + s(44.0)) as i32, (y + s(30.0)) as i32, (content_w - s(58.0)) as i32, s(18.0) as i32,
-                    "Closes running copy, swaps binary safely, and relaunches.",
-                    st.fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                    (pad_x + content_w - s(110.0)) as i32, y as i32, s(96.0) as i32, ver_card_h as i32,
+                    "New version", st.fonts.small, STATUS_GREEN, DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
                 );
             }
-            SetupMode::AlreadyCurrent { version, exe_path } => {
-                let card_h = s(76.0);
+            SetupMode::AlreadyCurrent { version } => {
+                let card_h = s(84.0);
                 draw_card(&mut st.canvas, y, card_h);
                 st.canvas.fill_circle(pad_x + s(30.0), y + card_h * 0.5, s(16.0), rgb(26, 56, 36), 1.0);
                 st.canvas.stroke_circle(pad_x + s(30.0), y + card_h * 0.5, s(16.0), 1.4, STATUS_GREEN, 1.0);
                 st.canvas.icon_check(pad_x + s(30.0), y + card_h * 0.5, s(16.0), STATUS_GREEN, 1.0);
                 st.canvas.draw_text_opaque(
-                    (pad_x + s(58.0)) as i32, (y + s(14.0)) as i32, (content_w - s(74.0)) as i32, s(22.0) as i32,
-                    "Already up to date", st.fonts.title, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                    (pad_x + s(58.0)) as i32, (y + s(18.0)) as i32, (content_w - s(74.0)) as i32, s(24.0) as i32,
+                    "You're up to date", st.fonts.title, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                 );
                 st.canvas.draw_text_opaque(
-                    (pad_x + s(58.0)) as i32, (y + s(39.0)) as i32, (content_w - s(74.0)) as i32, s(20.0) as i32,
-                    &format!("Searchify v{} is already installed on this PC.", version),
+                    (pad_x + s(58.0)) as i32, (y + s(44.0)) as i32, (content_w - s(74.0)) as i32, s(20.0) as i32,
+                    &format!("Searchify v{} is already installed.", version),
                     st.fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
                 );
-                y += card_h + s(14.0);
-
-                let loc_h = s(44.0);
-                draw_card(&mut st.canvas, y, loc_h);
-                st.canvas.icon_folder(pad_x + s(22.0), y + loc_h * 0.5, s(15.0), TEXT_MUTED, 0.9);
-                st.canvas.draw_text_opaque(
-                    (pad_x + s(42.0)) as i32, y as i32, (content_w - s(54.0)) as i32, loc_h as i32,
-                    exe_path, st.fonts.mono_sm, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-                );
             }
-            SetupMode::Older { installed_ver, this_ver, exe_path } => {
-                let card_h = s(84.0);
+            SetupMode::Older { installed_ver } => {
+                let card_h = s(92.0);
                 draw_card(&mut st.canvas, y, card_h);
                 st.canvas.fill_circle(pad_x + s(30.0), y + card_h * 0.5, s(16.0), rgb(60, 44, 24), 1.0);
                 st.canvas.stroke_circle(pad_x + s(30.0), y + card_h * 0.5, s(16.0), 1.4, STATUS_AMBER, 1.0);
@@ -5064,66 +5090,48 @@ mod installer_ui {
                     "!", st.fonts.title, STATUS_AMBER, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
                 );
                 st.canvas.draw_text_opaque(
-                    (pad_x + s(58.0)) as i32, (y + s(12.0)) as i32, (content_w - s(74.0)) as i32, s(22.0) as i32,
-                    &format!("Newer version installed (v{})", installed_ver),
+                    (pad_x + s(58.0)) as i32, (y + s(16.0)) as i32, (content_w - s(74.0)) as i32, s(22.0) as i32,
+                    "Newer version installed",
                     st.fonts.heading, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                 );
                 st.canvas.draw_text_opaque(
-                    (pad_x + s(58.0)) as i32, (y + s(38.0)) as i32, (content_w - s(74.0)) as i32, s(34.0) as i32,
-                    &format!("This copy is older (v{}). Run the installed copy instead — downgrading is blocked.", this_ver),
+                    (pad_x + s(58.0)) as i32, (y + s(42.0)) as i32, (content_w - s(74.0)) as i32, s(34.0) as i32,
+                    &format!("A newer version (v{}) is already on this PC.", installed_ver),
                     st.fonts.small, TEXT_MUTED, DT_LEFT | DT_WORDBREAK,
                 );
-                y += card_h + s(14.0);
-
-                let loc_h = s(44.0);
-                draw_card(&mut st.canvas, y, loc_h);
-                st.canvas.icon_folder(pad_x + s(22.0), y + loc_h * 0.5, s(15.0), TEXT_MUTED, 0.9);
-                st.canvas.draw_text_opaque(
-                    (pad_x + s(42.0)) as i32, y as i32, (content_w - s(54.0)) as i32, loc_h as i32,
-                    exe_path, st.fonts.mono_sm, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-                );
             }
-            SetupMode::Uninstall { version, install_dir } => {
+            SetupMode::Uninstall { .. } => {
                 st.canvas.draw_text_opaque(
-                    pad_x as i32, y as i32, content_w as i32, s(24.0) as i32,
-                    &format!("Remove Searchify v{}?", version),
+                    pad_x as i32, y as i32, content_w as i32, s(26.0) as i32,
+                    "Remove Searchify?",
                     st.fonts.title, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                 );
-                y += s(26.0);
+                y += s(28.0);
                 st.canvas.draw_text_opaque(
                     pad_x as i32, y as i32, content_w as i32, s(20.0) as i32,
-                    "Removes shortcuts, startup entry, and Apps & Features registration.",
-                    st.fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                    "This will remove Searchify from your PC.",
+                    st.fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                 );
-                y += s(30.0);
+                y += s(34.0);
 
-                let row_h = s(56.0);
+                let row_h = s(58.0);
                 draw_card(&mut st.canvas, y, row_h);
                 if st.hover == Some(HitAction::ToggleDeleteData) {
                     st.canvas.fill_round_rect(pad_x + s(2.0), y + s(2.0), content_w - s(4.0), row_h - s(4.0), s(8.0), rgb(48, 48, 52), 1.0);
                 }
-                let tw = s(38.0);
+                let tw = s(40.0);
                 let th = s(22.0);
                 st.canvas.draw_text_opaque(
-                    (pad_x + s(14.0)) as i32, (y + s(9.0)) as i32, (content_w - s(76.0)) as i32, s(18.0) as i32,
-                    "Also delete saved settings & logs", st.fonts.body_bold, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+                    (pad_x + s(16.0)) as i32, (y + s(10.0)) as i32, (content_w - s(80.0)) as i32, s(18.0) as i32,
+                    "Also remove my saved settings", st.fonts.body_bold, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                 );
                 st.canvas.draw_text_opaque(
-                    (pad_x + s(14.0)) as i32, (y + s(29.0)) as i32, (content_w - s(76.0)) as i32, s(18.0) as i32,
-                    "Leave off to keep searchify.cfg and searchify.log safe",
-                    st.fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                    (pad_x + s(16.0)) as i32, (y + s(30.0)) as i32, (content_w - s(80.0)) as i32, s(18.0) as i32,
+                    "Leave off if you might install it again",
+                    st.fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                 );
-                st.canvas.draw_toggle(pad_x + content_w - s(14.0) - tw, y + (row_h - th) * 0.5, tw, th, st.result.opt_delete_data, DANGER_RED);
+                st.canvas.draw_toggle(pad_x + content_w - s(16.0) - tw, y + (row_h - th) * 0.5, tw, th, st.result.opt_delete_data, DANGER_RED);
                 st.hits.push(SetupHit { x: pad_x, y, w: content_w, h: row_h, action: HitAction::ToggleDeleteData });
-                y += row_h + s(14.0);
-
-                let loc_h = s(44.0);
-                draw_card(&mut st.canvas, y, loc_h);
-                st.canvas.icon_folder(pad_x + s(22.0), y + loc_h * 0.5, s(15.0), TEXT_MUTED, 0.9);
-                st.canvas.draw_text_opaque(
-                    (pad_x + s(42.0)) as i32, y as i32, (content_w - s(54.0)) as i32, loc_h as i32,
-                    install_dir, st.fonts.mono_sm, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-                );
             }
         }
 
@@ -5131,24 +5139,12 @@ mod installer_ui {
         let btn_h = s(34.0);
         let btn_y = footer_y + (footer_h - btn_h) * 0.5;
         let (has_cancel, primary_label, primary_w, is_danger) = match st.mode {
-            SetupMode::Install { .. } => (true, "Install Searchify", s(144.0), false),
-            SetupMode::Update { .. } => (true, "Update Now", s(120.0), false),
+            SetupMode::Install { .. } => (true, "Install", s(112.0), false),
+            SetupMode::Update { .. } => (true, "Update", s(112.0), false),
             SetupMode::AlreadyCurrent { .. } => (false, "Close", s(96.0), false),
             SetupMode::Older { .. } => (false, "OK", s(88.0), false),
             SetupMode::Uninstall { .. } => (true, "Uninstall", s(112.0), true),
         };
-
-        // Subtle left footnote inside footer
-        let foot_note = match st.mode {
-            SetupMode::Install { .. } => "Per-user · zero UAC",
-            SetupMode::Update { .. } => "Settings preserved",
-            SetupMode::Uninstall { .. } => if st.result.opt_delete_data { "Deletes settings" } else { "Keeps settings" },
-            _ => "Zero background services",
-        };
-        st.canvas.draw_text_opaque(
-            pad_x as i32, btn_y as i32, s(160.0) as i32, btn_h as i32,
-            foot_note, st.fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-        );
 
         let px = w - pad_x - primary_w;
         let p_col = if is_danger {
@@ -5203,14 +5199,6 @@ mod installer_ui {
                 );
                 st.done = true;
                 unsafe { PostQuitMessage(0); }
-            }
-            HitAction::ToggleStartMenu => {
-                st.result.opt_start_menu = !st.result.opt_start_menu;
-                repaint(st.hwnd);
-            }
-            HitAction::ToggleDesktop => {
-                st.result.opt_desktop = !st.result.opt_desktop;
-                repaint(st.hwnd);
             }
             HitAction::ToggleLogin => {
                 st.result.opt_login = !st.result.opt_login;
@@ -8653,6 +8641,8 @@ enum BtnId {
     ApplyUpdateNow,
     OpenReleasePage,
     OpenConfigFolder,
+    SaveBackup,
+    RestoreBackup,
     ResetPosition,
     ResetDefaults,
     OpenGithubRepo,
@@ -8869,6 +8859,8 @@ struct App {
     settings_hover_tab_tip: Option<(SettingsTab, i32, i32)>,
     settings_scrollbar_drag: Option<(i32, f32)>,
     settings_diag_msg: String,
+    settings_backup_msg: String,
+    settings_backup_ok: bool,
     cfg_hot_reload_warn: usize,
     is_portable: bool,
 
@@ -9001,6 +8993,8 @@ impl App {
             settings_hover_tab_tip: None,
             settings_scrollbar_drag: None,
             settings_diag_msg: String::new(),
+            settings_backup_msg: String::new(),
+            settings_backup_ok: true,
             cfg_hot_reload_warn: LAST_CFG_WARNINGS.load(Ordering::Relaxed),
             is_portable: false,
             fg_hook: 0,
@@ -9212,9 +9206,7 @@ impl App {
         self.arm_sleep_timer();
     }
 
-    fn apply_work_area_relayout(&mut self) {
-        self.position_bottom_left_work_area();
-        self.render_widget();
+    fn apply_widget_pos_hwnd(&self) {
         if self.widget_hwnd == 0 {
             return;
         }
@@ -9232,8 +9224,16 @@ impl App {
             );
         }
         if self.widget_blur_hwnd != 0 {
+            compositor::follow_owner(self.widget_blur_hwnd, self.widget_hwnd, self.widget_pos_x - pad, self.widget_pos_y - pad);
             compositor::place_below_owner(self.widget_blur_hwnd, self.widget_hwnd);
         }
+    }
+
+    fn apply_work_area_relayout(&mut self) {
+        // Keep the user's saved position across DPI/display changes (e.g. launching fullscreen apps).
+        self.init_widget_position();
+        self.render_widget();
+        self.apply_widget_pos_hwnd();
     }
 
     // ---- Optional Global Hotkey Summon (Message-Only Window Created Only When Enabled) ----
@@ -10475,6 +10475,7 @@ impl App {
         }
         if self.settings.pos_x != prev_px || self.settings.pos_y != prev_py {
             self.init_widget_position();
+            self.apply_widget_pos_hwnd();
         }
         self.apply_widget_config_change(false);
         if self.menu_hwnd != 0 && unsafe { win32_ext::IsWindowVisible(self.menu_hwnd) } != 0 {
@@ -10566,14 +10567,16 @@ impl App {
         win32_ext::delete_font(&mut self.menu_font_sm);
         self.menu_font = win32_ext::make_font("Segoe UI", (13.0 * dpi).round() as i32, FW_NORMAL, false);
         self.menu_font_sm = win32_ext::make_font("Segoe UI", (11.5 * dpi).round() as i32, FW_SEMIBOLD, false);
-        self.menu_hover = 1; // Highlight Settings neatly by default
+        self.menu_hover = -1;
         self.menu_blur_key = (false, 255, 0, 0);
         unsafe {
-            SetWindowPos(self.menu_hwnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW_FLAG);
+            SetWindowPos(self.menu_hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
+        }
+        self.present_tray_menu();
+        unsafe {
             ShowWindow(self.menu_hwnd, SW_SHOW);
             SetForegroundWindow(self.menu_hwnd);
         }
-        self.present_tray_menu();
     }
 
     fn close_tray_menu(&mut self) {
@@ -10685,7 +10688,7 @@ impl App {
         let row_h = 31.0 * dpi;
 
         let lock_lbl = if self.settings.locked { "Unlock Position" } else { "Lock Position" };
-        let items = [lock_lbl, "Starter Setup…", "Settings", "Quit"];
+        let items = [lock_lbl, "Starter Setup...", "Settings", "Quit"];
 
         for (i, label) in items.iter().enumerate() {
             let y = row_y[i];
@@ -11167,7 +11170,7 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                     app.widget_drag_started = false;
                     ReleaseCapture();
                     if moved {
-                        app.schedule_pos_save();
+                        app.save_widget_position_now();
                     }
                 }
             });
@@ -11613,7 +11616,7 @@ fn main() {
             SendMessageW(hwnd, WM_SETICON, ICON_BIG, app.app_icon_lg);
             SendMessageW(hwnd, WM_SETICON, ICON_SMALL, app.app_icon_sm);
         }
-        app.position_bottom_left_work_area();
+        app.init_widget_position();
         app.updater.set_hwnd(hwnd);
         app.add_tray_icon();
         if let Some(ref ver) = updated_to {
@@ -11875,6 +11878,8 @@ impl App {
             self.init_hotkey_window();
             self.update_calc_if_changed();
             self.sync_settings_theme_brush();
+            self.init_widget_position();
+            self.apply_widget_pos_hwnd();
             self.apply_widget_config_change(true);
             self.repaint_settings_if_open();
         }
@@ -12475,6 +12480,94 @@ impl App {
                     let dir = exe_dir().to_string_lossy().to_string();
                     open_url(&dir);
                 }
+                BtnId::SaveBackup => {
+                    // Always flush the current widget coordinates before writing the backup file.
+                    if self.settings.remember_position {
+                        self.settings.pos_x = Some(self.widget_pos_x);
+                        self.settings.pos_y = Some(self.widget_pos_y);
+                        self.settings.pos_dpi_scale = self.widget_dpi;
+                    }
+                    save_settings(&self.settings);
+                    if let Some(dest) = pick_backup_save_path(self.settings_hwnd) {
+                        match fs::copy(config_path(), &dest) {
+                            Ok(_) => {
+                                self.settings_backup_ok = true;
+                                self.settings_backup_msg = "Backup saved!".to_string();
+                            }
+                            Err(_) => {
+                                self.settings_backup_ok = false;
+                                self.settings_backup_msg = "Couldn't save backup there.".to_string();
+                            }
+                        }
+                        self.repaint_settings_if_open();
+                    }
+                }
+                BtnId::RestoreBackup => {
+                    if let Some(src) = pick_backup_open_path(self.settings_hwnd) {
+                        match fs::read_to_string(&src) {
+                            Ok(text) if !text.trim().is_empty() => {
+                                let (mut restored, warnings) = parse_settings_validated(&text);
+                                restored.starter_completed = true;
+                                for w in &warnings {
+                                    log_diag(w);
+                                }
+                                let prev_prio = self.settings.high_priority;
+                                let prev_search_on = self.settings.search_results_enabled;
+                                let prev_hotkey_on = self.settings.hotkey_enabled;
+                                let prev_hotkey = self.settings.hotkey_str.clone();
+                                let prev_calc = self.settings.calc_enabled;
+
+                                self.settings = restored;
+                                save_settings(&self.settings);
+
+                                if self.settings.high_priority != prev_prio {
+                                    apply_priority(self.settings.high_priority);
+                                }
+                                if prev_search_on && !self.settings.search_results_enabled {
+                                    self.clear_search_results(true);
+                                }
+                                if self.settings.calc_enabled != prev_calc {
+                                    self.calc_cached_input.clear();
+                                    self.update_calc_if_changed();
+                                }
+                                if self.settings.hotkey_enabled != prev_hotkey_on {
+                                    self.init_hotkey_window();
+                                } else if self.settings.hotkey_str != prev_hotkey {
+                                    if let Some(c) = hotkey::HotkeyCombo::parse(&self.settings.hotkey_str) {
+                                        self.register_hotkey_combo(c, false);
+                                    }
+                                }
+
+                                self.settings_syncing_edits = true;
+                                set_edit_text(self.settings_label_edit, &self.settings.custom_label);
+                                set_edit_text(self.settings_url_edit, &self.settings.custom_engine_url);
+                                self.settings_syncing_edits = false;
+
+                                self.sync_settings_theme_brush();
+                                if self.settings_hwnd != 0 {
+                                    let pal = self.settings.ui_palette();
+                                    configure_dwm_settings_theme(self.settings_hwnd, pal.is_light);
+                                }
+
+                                // Immediately restore and apply the backed-up widget position!
+                                self.init_widget_position();
+                                self.apply_widget_pos_hwnd();
+                                self.apply_widget_config_change(true);
+                                if self.menu_hwnd != 0 && unsafe { win32_ext::IsWindowVisible(self.menu_hwnd) } != 0 {
+                                    self.present_tray_menu();
+                                }
+
+                                self.settings_backup_ok = true;
+                                self.settings_backup_msg = "Backup restored!".to_string();
+                            }
+                            _ => {
+                                self.settings_backup_ok = false;
+                                self.settings_backup_msg = "That file couldn't be read.".to_string();
+                            }
+                        }
+                        self.repaint_settings_if_open();
+                    }
+                }
                 BtnId::OpenGithubRepo => {
                     open_url(&format!("https://github.com/{}", DEFAULT_GITHUB_REPO));
                 }
@@ -12498,6 +12591,7 @@ impl App {
                     self.settings.pos_x = None;
                     self.settings.pos_y = None;
                     self.init_widget_position();
+                    self.apply_widget_pos_hwnd();
                     self.save_widget_position_now();
                     self.render_widget();
                     self.repaint_settings_if_open();
@@ -13684,21 +13778,42 @@ impl App {
                 }
 
                 SettingsTab::Advanced => {
-                    section_hdr!("Configuration File");
-                    let cfg_h = s(58.0);
+                    section_hdr!("Backup & Restore");
+                    let bk_h = s(64.0);
+                    let cy = card_bg!(bk_h);
+                    if in_view(cy, bk_h) {
+                        let sub = if !self.settings_backup_msg.is_empty() {
+                            self.settings_backup_msg.clone()
+                        } else {
+                            "Save your settings anywhere or restore a saved backup".to_string()
+                        };
+                        let sub_col = if !self.settings_backup_msg.is_empty() {
+                            if self.settings_backup_ok { rgb(48, 209, 88) } else { rgb(255, 168, 60) }
+                        } else {
+                            pal.text_muted
+                        };
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (cy + s(10.0)) as i32, (max_cw - s(248.0)) as i32, s(20.0) as i32, "Settings Backup", self.settings_fonts.body_bold, pal.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (cy + s(32.0)) as i32, (max_cw - s(248.0)) as i32, s(18.0) as i32, &sub, self.settings_fonts.small, sub_col, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                        chip_btn!(cx0 + max_cw - s(226.0), cy + s(18.0), s(100.0), s(28.0), "Save Backup", true, HitKind::Button(BtnId::SaveBackup));
+                        chip_btn!(cx0 + max_cw - s(118.0), cy + s(18.0), s(104.0), s(28.0), "Restore...", false, HitKind::Button(BtnId::RestoreBackup));
+                    }
+                    y += bk_h + s(16.0);
+
+                    section_hdr!("Settings Folder");
+                    let cfg_h = s(54.0);
                     let cy = card_bg!(cfg_h);
                     if in_view(cy, cfg_h) {
                         let p = config_path().to_string_lossy().to_string();
-                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (cy + s(8.0)) as i32, (max_cw - s(126.0)) as i32, s(20.0) as i32, "Ultra-light searchify.cfg (key=value)", self.settings_fonts.body_bold, pal.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (cy + s(29.0)) as i32, (max_cw - s(126.0)) as i32, s(18.0) as i32, &p, self.settings_fonts.small, pal.text_muted, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-                        chip_btn!(cx0 + max_cw - s(106.0), cy + s(15.0), s(92.0), s(28.0), "Open Folder", false, HitKind::Button(BtnId::OpenConfigFolder));
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (cy + s(7.0)) as i32, (max_cw - s(126.0)) as i32, s(19.0) as i32, "Open settings folder", self.settings_fonts.body_bold, pal.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (cy + s(27.0)) as i32, (max_cw - s(126.0)) as i32, s(18.0) as i32, &p, self.settings_fonts.small, pal.text_muted, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                        chip_btn!(cx0 + max_cw - s(106.0), cy + s(13.0), s(92.0), s(28.0), "Open Folder", false, HitKind::Button(BtnId::OpenConfigFolder));
                     }
                     y += cfg_h + s(16.0);
 
                     section_hdr!("Maintenance");
                     let cy = card_bg!(row_h * 2.0);
                     if in_view(cy, row_h) {
-                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, cy as i32, (max_cw - s(140.0)) as i32, row_h as i32, "Move widget back to default top-center", self.settings_fonts.body, pal.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, cy as i32, (max_cw - s(140.0)) as i32, row_h as i32, "Move search bar back to default corner", self.settings_fonts.body, pal.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                         chip_btn!(cx0 + max_cw - s(120.0), cy + s(9.0), s(106.0), s(26.0), "Reset Position", false, HitKind::Button(BtnId::ResetPosition));
                         self.settings_canvas.fill_rect(cx0 + s(14.0), cy + row_h - 1.0, max_cw - s(28.0), 1.0, pal.divider, 1.0);
                     }
