@@ -12579,36 +12579,14 @@ impl App {
         let mut url_edit_rect: Option<(i32, i32, i32, i32)> = None;
 
         let pal = self.settings.ui_palette();
-        #[allow(non_snake_case)]
-        let SIDEBAR_BG = pal.sidebar_bg;
-        #[allow(non_snake_case)]
-        let CONTENT_BG = pal.content_bg;
-        #[allow(non_snake_case)]
-        let CARD_BG = pal.card_bg;
-        #[allow(non_snake_case)]
-        let CARD_BORDER = pal.card_border;
-        #[allow(non_snake_case)]
-        let DIVIDER_COL = pal.divider;
-        #[allow(non_snake_case)]
-        let INPUT_BG = pal.input_bg;
-        #[allow(non_snake_case)]
-        let INPUT_BORDER = pal.input_border;
-        #[allow(non_snake_case)]
-        let BTN_SEC_BG = pal.btn_sec_bg;
-        #[allow(non_snake_case)]
-        let BTN_SEC_HOVER = pal.btn_sec_hover;
-        #[allow(non_snake_case)]
-        let TEXT_PRIMARY = pal.text_primary;
-        #[allow(non_snake_case)]
-        let TEXT_MUTED = pal.text_muted;
 
         // Background fills
-        self.settings_canvas.fill_opaque(CONTENT_BG);
+        self.settings_canvas.fill_opaque(pal.content_bg);
         if sb_w > 0 {
-            self.settings_canvas.fill_rect(0.0, 0.0, sb_w as f32, ch as f32, SIDEBAR_BG, 1.0);
-            self.settings_canvas.fill_rect(sb_w as f32 - 1.0, 0.0, 1.0, ch as f32, DIVIDER_COL, 1.0);
+            self.settings_canvas.fill_rect(0.0, 0.0, sb_w as f32, ch as f32, pal.sidebar_bg, 1.0);
+            self.settings_canvas.fill_rect(sb_w as f32 - 1.0, 0.0, 1.0, ch as f32, pal.divider, 1.0);
         }
-        self.settings_canvas.fill_rect(sb_w as f32, hdr_h as f32 - 1.0, (cw - sb_w) as f32, 1.0, DIVIDER_COL, 1.0);
+        self.settings_canvas.fill_rect(sb_w as f32, hdr_h as f32 - 1.0, (cw - sb_w) as f32, 1.0, pal.divider, 1.0);
 
         let hov_idx = self.settings_hover;
         let is_hov = |hits: &[HitRect], idx: usize| hov_idx == Some(idx) && idx < hits.len();
@@ -12623,9 +12601,9 @@ impl App {
                 let by = s(12.0);
                 let bw = sb_w as f32 - s(24.0);
                 let bh = s(30.0);
-                self.settings_canvas.fill_round_rect(bx, by, bw, bh, s(7.0), INPUT_BG, 1.0);
-                self.settings_canvas.stroke_round_rect(bx, by, bw, bh, s(7.0), 1.0, INPUT_BORDER, 1.0);
-                self.settings_canvas.icon_search(bx + s(13.0), by + bh * 0.5, s(12.5), TEXT_MUTED, 1.0);
+                self.settings_canvas.fill_round_rect(bx, by, bw, bh, s(7.0), pal.input_bg, 1.0);
+                self.settings_canvas.stroke_round_rect(bx, by, bw, bh, s(7.0), 1.0, pal.input_border, 1.0);
+                self.settings_canvas.icon_search(bx + s(13.0), by + bh * 0.5, s(12.5), pal.text_muted, 1.0);
                 self.settings_hits.push(HitRect::new(bx, by, bw, bh, HitKind::FocusSearchBox));
                 search_edit_rect = Some((
                     (bx + s(24.0)).round() as i32,
@@ -12662,7 +12640,7 @@ impl App {
                         tab_h.round() as i32,
                         tab.title(),
                         self.settings_fonts.body,
-                        if active { rgb(255, 255, 255) } else { TEXT_PRIMARY },
+                        if active { rgb(255, 255, 255) } else { pal.text_primary },
                         DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                     );
                 } else if hov {
@@ -12685,7 +12663,7 @@ impl App {
                     s(26.0).round() as i32,
                     &format!("{} {}", APP_NAME, APP_VERSION_LABEL),
                     self.settings_fonts.small,
-                    TEXT_MUTED,
+                    pal.text_muted,
                     DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                 );
             }
@@ -12706,17 +12684,17 @@ impl App {
             h
         };
         draw_hdr_btn(&mut self.settings_canvas, &mut self.settings_hits, self.settings_hover, hx, HitKind::ToggleSidebar);
-        self.settings_canvas.icon_sidebar(hx + btn_sz * 0.5, hcy, s(15.0), TEXT_PRIMARY, 0.9);
+        self.settings_canvas.icon_sidebar(hx + btn_sz * 0.5, hcy, s(15.0), pal.text_primary, 0.9);
 
         let bx_back = hx + btn_sz + s(4.0);
         let can_back = self.settings_hist_idx > 0;
         draw_hdr_btn(&mut self.settings_canvas, &mut self.settings_hits, self.settings_hover, bx_back, HitKind::NavBack);
-        self.settings_canvas.icon_chevron(bx_back + btn_sz * 0.5, hcy, s(13.0), true, if can_back { TEXT_PRIMARY } else { TEXT_MUTED }, if can_back { 0.95 } else { 0.45 });
+        self.settings_canvas.icon_chevron(bx_back + btn_sz * 0.5, hcy, s(13.0), true, if can_back { pal.text_primary } else { pal.text_muted }, if can_back { 0.95 } else { 0.45 });
 
         let bx_fwd = bx_back + btn_sz + s(2.0);
         let can_fwd = self.settings_hist_idx + 1 < self.settings_history.len();
         draw_hdr_btn(&mut self.settings_canvas, &mut self.settings_hits, self.settings_hover, bx_fwd, HitKind::NavForward);
-        self.settings_canvas.icon_chevron(bx_fwd + btn_sz * 0.5, hcy, s(13.0), false, if can_fwd { TEXT_PRIMARY } else { TEXT_MUTED }, if can_fwd { 0.95 } else { 0.45 });
+        self.settings_canvas.icon_chevron(bx_fwd + btn_sz * 0.5, hcy, s(13.0), false, if can_fwd { pal.text_primary } else { pal.text_muted }, if can_fwd { 0.95 } else { 0.45 });
 
         let title_str = if !self.settings_search.trim().is_empty() {
             "Search Results"
@@ -12730,7 +12708,7 @@ impl App {
             hdr_h,
             title_str,
             self.settings_fonts.heading,
-            TEXT_PRIMARY,
+            pal.text_primary,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
 
@@ -12744,14 +12722,14 @@ impl App {
         if self.settings_hover == Some(idx_min) {
             self.settings_canvas.fill_rect(x_min, 0.0, wctrl_w, hdr_h as f32 - 1.0, rgb(52, 52, 56), 1.0);
         }
-        self.settings_canvas.line_aa(x_min + wctrl_w * 0.5 - s(5.5), hcy, x_min + wctrl_w * 0.5 + s(5.5), hcy, 1.3 * dpi, TEXT_PRIMARY, 0.9);
+        self.settings_canvas.line_aa(x_min + wctrl_w * 0.5 - s(5.5), hcy, x_min + wctrl_w * 0.5 + s(5.5), hcy, 1.3 * dpi, pal.text_primary, 0.9);
         self.settings_hits.push(HitRect::new(x_min, 0.0, wctrl_w, hdr_h as f32, HitKind::WinMin));
 
         let idx_max = self.settings_hits.len();
         if self.settings_hover == Some(idx_max) {
             self.settings_canvas.fill_rect(x_max, 0.0, wctrl_w, hdr_h as f32 - 1.0, rgb(52, 52, 56), 1.0);
         }
-        self.settings_canvas.stroke_round_rect(x_max + wctrl_w * 0.5 - s(5.0), hcy - s(5.0), s(10.0), s(10.0), s(1.5), 1.2 * dpi, TEXT_PRIMARY, 0.9);
+        self.settings_canvas.stroke_round_rect(x_max + wctrl_w * 0.5 - s(5.0), hcy - s(5.0), s(10.0), s(10.0), s(1.5), 1.2 * dpi, pal.text_primary, 0.9);
         self.settings_hits.push(HitRect::new(x_max, 0.0, wctrl_w, hdr_h as f32, HitKind::WinMax));
 
         let idx_cls = self.settings_hits.len();
@@ -12785,9 +12763,9 @@ impl App {
                     let ch_card = s(56.0);
                     if in_view(y, ch_card) {
                         let idx = self.settings_hits.len();
-                        let bg = if self.settings_hover == Some(idx) { rgb(50, 50, 54) } else { CARD_BG };
+                        let bg = if self.settings_hover == Some(idx) { rgb(50, 50, 54) } else { pal.card_bg };
                         self.settings_canvas.fill_round_rect(cx0, y, max_cw, ch_card, s(9.0), bg, 1.0);
-                        self.settings_canvas.stroke_round_rect(cx0, y, max_cw, ch_card, s(9.0), 1.0, CARD_BORDER, 1.0);
+                        self.settings_canvas.stroke_round_rect(cx0, y, max_cw, ch_card, s(9.0), 1.0, pal.card_border, 1.0);
                         self.settings_canvas.draw_text_opaque(
                             (cx0 + s(14.0)) as i32,
                             (y + s(9.0)) as i32,
@@ -12795,7 +12773,7 @@ impl App {
                             s(20.0) as i32,
                             title,
                             self.settings_fonts.body_bold,
-                            TEXT_PRIMARY,
+                            pal.text_primary,
                             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
                         );
                         self.settings_canvas.draw_text_opaque(
@@ -12805,7 +12783,7 @@ impl App {
                             s(18.0) as i32,
                             desc,
                             self.settings_fonts.small,
-                            TEXT_MUTED,
+                            pal.text_muted,
                             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
                         );
                         self.settings_canvas.draw_text_opaque(
@@ -12832,7 +12810,7 @@ impl App {
                     s(32.0) as i32,
                     "No matching settings found.",
                     self.settings_fonts.body,
-                    TEXT_MUTED,
+                    pal.text_muted,
                     DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                 );
                 y += s(40.0);
@@ -12853,7 +12831,7 @@ impl App {
                             s(22.0) as i32,
                             $lbl,
                             self.settings_fonts.sub,
-                            TEXT_MUTED,
+                            pal.text_muted,
                             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                         );
                     }
@@ -12882,8 +12860,8 @@ impl App {
                                 accent,
                             );
                         } else {
-                            self.settings_canvas.fill_round_rect(cx0, y, max_cw, ch_c, card_r, CARD_BG, 1.0);
-                            self.settings_canvas.stroke_round_rect(cx0, y, max_cw, ch_c, card_r, 1.0, CARD_BORDER, 1.0);
+                            self.settings_canvas.fill_round_rect(cx0, y, max_cw, ch_c, card_r, pal.card_bg, 1.0);
+                            self.settings_canvas.stroke_round_rect(cx0, y, max_cw, ch_c, card_r, 1.0, pal.card_border, 1.0);
                         }
                     }
                     y
@@ -12900,7 +12878,7 @@ impl App {
                             (if $sub.is_empty() { row_h } else { s(20.0) }) as i32,
                             $title,
                             self.settings_fonts.body,
-                            TEXT_PRIMARY,
+                            pal.text_primary,
                             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
                         );
                         if !$sub.is_empty() {
@@ -12911,14 +12889,14 @@ impl App {
                                 s(16.0) as i32,
                                 $sub,
                                 self.settings_fonts.small,
-                                TEXT_MUTED,
+                                pal.text_muted,
                                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
                             );
                         }
                         self.settings_canvas.draw_toggle(cx0 + max_cw - s(54.0), $ry + (row_h - s(22.0)) * 0.5, s(40.0), s(22.0), $on, accent);
                         self.settings_hits.push(HitRect::new(cx0, $ry, max_cw, row_h, HitKind::Toggle($id)));
                         if $div {
-                            self.settings_canvas.fill_rect(cx0 + s(14.0), $ry + row_h - 1.0, max_cw - s(28.0), 1.0, DIVIDER_COL, 1.0);
+                            self.settings_canvas.fill_rect(cx0 + s(14.0), $ry + row_h - 1.0, max_cw - s(28.0), 1.0, pal.divider, 1.0);
                         }
                     }
                 }};
@@ -12940,7 +12918,7 @@ impl App {
                             row_h as i32,
                             $lbl,
                             self.settings_fonts.body,
-                            TEXT_PRIMARY,
+                            pal.text_primary,
                             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
                         );
                         self.settings_canvas.fill_round_rect(tr_x, tr_y - s(2.5), tr_w, s(5.0), s(2.5), pal.slider_track, 1.0);
@@ -12949,7 +12927,7 @@ impl App {
                         }
                         self.settings_canvas.fill_circle(tr_x + tr_w * t, tr_y, s(7.5), rgb(248, 248, 250), 1.0);
                         let vx = cx0 + max_cw - s(14.0) - val_w;
-                        self.settings_canvas.fill_round_rect(vx, $ry + (row_h - s(24.0)) * 0.5, val_w, s(24.0), s(6.0), INPUT_BG, 1.0);
+                        self.settings_canvas.fill_round_rect(vx, $ry + (row_h - s(24.0)) * 0.5, val_w, s(24.0), s(6.0), pal.input_bg, 1.0);
                         let rd = slider_readout(&self.settings, $id);
                         self.settings_canvas.draw_text_opaque(
                             vx as i32,
@@ -12958,12 +12936,12 @@ impl App {
                             s(24.0) as i32,
                             &rd,
                             self.settings_fonts.small,
-                            TEXT_PRIMARY,
+                            pal.text_primary,
                             DT_CENTER | DT_VCENTER | DT_SINGLELINE,
                         );
                         self.settings_hits.push(HitRect::slider(tr_x - s(8.0), $ry, tr_w + s(16.0), row_h, $id, tr_x, tr_w));
                         if $div {
-                            self.settings_canvas.fill_rect(cx0 + s(14.0), $ry + row_h - 1.0, max_cw - s(28.0), 1.0, DIVIDER_COL, 1.0);
+                            self.settings_canvas.fill_rect(cx0 + s(14.0), $ry + row_h - 1.0, max_cw - s(28.0), 1.0, pal.divider, 1.0);
                         }
                     }
                 }};
@@ -12973,7 +12951,7 @@ impl App {
                 ($x:expr, $cy:expr, $w:expr, $h:expr, $lbl:expr, $sel:expr, $kind:expr) => {{
                     let idx = self.settings_hits.len();
                     let hov = self.settings_hover == Some(idx);
-                    let bg = if $sel { accent } else if hov { BTN_SEC_HOVER } else { BTN_SEC_BG };
+                    let bg = if $sel { accent } else if hov { pal.btn_sec_hover } else { pal.btn_sec_bg };
                     self.settings_canvas.fill_round_rect($x, $cy, $w, $h, s(7.0), bg, 1.0);
                     self.settings_canvas.draw_text_opaque(
                         $x as i32,
@@ -12982,7 +12960,7 @@ impl App {
                         $h as i32,
                         $lbl,
                         self.settings_fonts.small,
-                        if $sel { rgb(255, 255, 255) } else { TEXT_PRIMARY },
+                        if $sel { rgb(255, 255, 255) } else { pal.text_primary },
                         DT_CENTER | DT_VCENTER | DT_SINGLELINE,
                     );
                     self.settings_hits.push(HitRect::new($x, $cy, $w, $h, $kind));
@@ -12994,31 +12972,31 @@ impl App {
                     section_hdr!("Starter Setup, Theme & Accessibility");
                     let cy = card_bg!(row_h * 7.0);
                     if in_view(cy, row_h) {
-                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (cy + s(5.0)) as i32, (max_cw - s(160.0)) as i32, s(20.0) as i32, "Interactive Starter Setup", self.settings_fonts.body_bold, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (cy + s(23.0)) as i32, (max_cw - s(160.0)) as i32, s(16.0) as i32, "Re-open the guided Dark/Light, HiDPI & Accessibility wizard", self.settings_fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (cy + s(5.0)) as i32, (max_cw - s(160.0)) as i32, s(20.0) as i32, "Interactive Starter Setup", self.settings_fonts.body_bold, pal.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (cy + s(23.0)) as i32, (max_cw - s(160.0)) as i32, s(16.0) as i32, "Re-open the guided Dark/Light, HiDPI & Accessibility wizard", self.settings_fonts.small, pal.text_muted, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                         chip_btn!(cx0 + max_cw - s(148.0), cy + s(9.0), s(134.0), s(26.0), "Open Starter Setup", true, HitKind::Button(BtnId::OpenStarterMenu));
-                        self.settings_canvas.fill_rect(cx0 + s(14.0), cy + row_h - 1.0, max_cw - s(28.0), 1.0, DIVIDER_COL, 1.0);
+                        self.settings_canvas.fill_rect(cx0 + s(14.0), cy + row_h - 1.0, max_cw - s(28.0), 1.0, pal.divider, 1.0);
                     }
                     let ry_th = cy + row_h;
                     if in_view(ry_th, row_h) {
-                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, ry_th as i32, s(120.0) as i32, row_h as i32, "App theme", self.settings_fonts.body, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, ry_th as i32, s(120.0) as i32, row_h as i32, "App theme", self.settings_fonts.body, pal.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                         let tw_c = s(68.0);
                         let t_start = cx0 + max_cw - s(14.0) - (tw_c * 3.0 + s(6.0) * 2.0);
                         for (i, th) in UiTheme::ALL.iter().enumerate() {
                             chip_btn!(t_start + (tw_c + s(6.0)) * i as f32, ry_th + s(9.0), tw_c, s(26.0), th.label(), self.settings.ui_theme == *th, HitKind::SelectUiTheme(*th));
                         }
-                        self.settings_canvas.fill_rect(cx0 + s(14.0), ry_th + row_h - 1.0, max_cw - s(28.0), 1.0, DIVIDER_COL, 1.0);
+                        self.settings_canvas.fill_rect(cx0 + s(14.0), ry_th + row_h - 1.0, max_cw - s(28.0), 1.0, pal.divider, 1.0);
                     }
                     let ry_sc = cy + row_h * 2.0;
                     if in_view(ry_sc, row_h) {
-                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, ry_sc as i32, s(130.0) as i32, row_h as i32, "HiDPI UI scale", self.settings_fonts.body, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, ry_sc as i32, s(130.0) as i32, row_h as i32, "HiDPI UI scale", self.settings_fonts.body, pal.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                         let scales = [(0.85f32, "85%"), (1.0, "100%"), (1.25, "125%"), (1.5, "150%"), (1.75, "175%")];
                         let sw_c = s(48.0);
                         let s_start = cx0 + max_cw - s(14.0) - (sw_c * 5.0 + s(5.0) * 4.0);
                         for (i, (val, lbl)) in scales.iter().enumerate() {
                             chip_btn!(s_start + (sw_c + s(5.0)) * i as f32, ry_sc + s(9.0), sw_c, s(26.0), lbl, (self.settings.ui_scale - *val).abs() < 0.04, HitKind::SetUiScale(*val));
                         }
-                        self.settings_canvas.fill_rect(cx0 + s(14.0), ry_sc + row_h - 1.0, max_cw - s(28.0), 1.0, DIVIDER_COL, 1.0);
+                        self.settings_canvas.fill_rect(cx0 + s(14.0), ry_sc + row_h - 1.0, max_cw - s(28.0), 1.0, pal.divider, 1.0);
                     }
                     toggle_row!(cy + row_h * 3.0, "High contrast mode", "Stronger borders, solid backgrounds, and sharper text", self.settings.high_contrast, ToggleId::HighContrast, true);
                     toggle_row!(cy + row_h * 4.0, "Reduced motion", "Disable glows, bounces, icon motion, and typing animations", self.settings.reduced_motion, ToggleId::ReducedMotion, true);
@@ -13101,7 +13079,7 @@ impl App {
                             status_h as i32,
                             &status_txt,
                             self.settings_fonts.small,
-                            TEXT_MUTED,
+                            pal.text_muted,
                             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
                         );
                         let bh = s(28.0);
@@ -13139,7 +13117,7 @@ impl App {
                                 s(20.0) as i32,
                                 eng.display_name(),
                                 self.settings_fonts.body_bold,
-                                TEXT_PRIMARY,
+                                pal.text_primary,
                                 DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                             );
                             self.settings_canvas.draw_text_opaque(
@@ -13149,12 +13127,12 @@ impl App {
                                 s(18.0) as i32,
                                 eng.description(),
                                 self.settings_fonts.small,
-                                TEXT_MUTED,
+                                pal.text_muted,
                                 DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                             );
                             self.settings_hits.push(HitRect::new(cx0, ry, max_cw, eh, HitKind::SelectEngine(*eng)));
                             if i + 1 < SearchEngine::ALL.len() {
-                                self.settings_canvas.fill_rect(cx0 + s(40.0), ry + eh - 1.0, max_cw - s(54.0), 1.0, DIVIDER_COL, 1.0);
+                                self.settings_canvas.fill_rect(cx0 + s(40.0), ry + eh - 1.0, max_cw - s(54.0), 1.0, pal.divider, 1.0);
                             }
                         }
                     }
@@ -13168,8 +13146,8 @@ impl App {
                         let bw = max_cw - s(28.0);
                         let bh = s(30.0);
                         if in_view(cy, s(58.0)) {
-                            self.settings_canvas.fill_round_rect(bx, by, bw, bh, s(7.0), INPUT_BG, 1.0);
-                            self.settings_canvas.stroke_round_rect(bx, by, bw, bh, s(7.0), 1.0, INPUT_BORDER, 1.0);
+                            self.settings_canvas.fill_round_rect(bx, by, bw, bh, s(7.0), pal.input_bg, 1.0);
+                            self.settings_canvas.stroke_round_rect(bx, by, bw, bh, s(7.0), 1.0, pal.input_border, 1.0);
                             if by >= top_y && by + bh <= ch as f32 {
                                 url_edit_rect = Some(((bx + s(6.0)) as i32, (by + s(5.0)) as i32, (bw - s(12.0)) as i32, (bh - s(10.0)) as i32));
                             }
@@ -13186,8 +13164,8 @@ impl App {
                         let by = cy + row_h + s(10.0);
                         let bw = max_cw - s(28.0);
                         let bh = s(30.0);
-                        self.settings_canvas.fill_round_rect(bx, by, bw, bh, s(7.0), INPUT_BG, 1.0);
-                        self.settings_canvas.stroke_round_rect(bx, by, bw, bh, s(7.0), 1.0, INPUT_BORDER, 1.0);
+                        self.settings_canvas.fill_round_rect(bx, by, bw, bh, s(7.0), pal.input_bg, 1.0);
+                        self.settings_canvas.stroke_round_rect(bx, by, bw, bh, s(7.0), 1.0, pal.input_border, 1.0);
                         if by >= top_y && by + bh <= ch as f32 {
                             label_edit_rect = Some(((bx + s(6.0)) as i32, (by + s(5.0)) as i32, (bw - s(12.0)) as i32, (bh - s(10.0)) as i32));
                         }
@@ -13312,7 +13290,7 @@ impl App {
                             row_h as i32,
                             "Blur intensity",
                             self.settings_fonts.body,
-                            if on { TEXT_PRIMARY } else { rgb(104, 104, 110) },
+                            if on { pal.text_primary } else { rgb(104, 104, 110) },
                             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
                         );
                         self.settings_canvas.fill_round_rect(
@@ -13343,7 +13321,7 @@ impl App {
                             1.0,
                         );
                         let vx = cx0 + max_cw - s(14.0) - val_w;
-                        self.settings_canvas.fill_round_rect(vx, ry + (row_h - s(24.0)) * 0.5, val_w, s(24.0), s(6.0), INPUT_BG, 1.0);
+                        self.settings_canvas.fill_round_rect(vx, ry + (row_h - s(24.0)) * 0.5, val_w, s(24.0), s(6.0), pal.input_bg, 1.0);
                         let rd = slider_readout(&self.settings, SliderId::BlurIntensity);
                         self.settings_canvas.draw_text_opaque(
                             vx as i32,
@@ -13352,7 +13330,7 @@ impl App {
                             s(24.0) as i32,
                             &rd,
                             self.settings_fonts.small,
-                            if on { TEXT_PRIMARY } else { rgb(104, 104, 110) },
+                            if on { pal.text_primary } else { rgb(104, 104, 110) },
                             DT_CENTER | DT_VCENTER | DT_SINGLELINE,
                         );
                         if on {
@@ -13394,12 +13372,12 @@ impl App {
                         for (i, (lbl, col, cid)) in color_rows.iter().enumerate() {
                             let ry = cy + row_h * i as f32;
                             if in_view(ry, row_h) {
-                                self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, ry as i32, (max_cw - s(140.0)) as i32, row_h as i32, lbl, self.settings_fonts.body, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                                self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, ry as i32, (max_cw - s(140.0)) as i32, row_h as i32, lbl, self.settings_fonts.body, pal.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                                 self.settings_canvas.fill_round_rect(cx0 + max_cw - s(106.0), ry + s(10.0), s(26.0), s(24.0), s(6.0), *col, 1.0);
-                                self.settings_canvas.stroke_round_rect(cx0 + max_cw - s(106.0), ry + s(10.0), s(26.0), s(24.0), s(6.0), 1.0, CARD_BORDER, 1.0);
+                                self.settings_canvas.stroke_round_rect(cx0 + max_cw - s(106.0), ry + s(10.0), s(26.0), s(24.0), s(6.0), 1.0, pal.card_border, 1.0);
                                 chip_btn!(cx0 + max_cw - s(72.0), ry + s(9.0), s(58.0), s(26.0), "Pick...", false, HitKind::PickColor(*cid));
                                 if i + 1 < 4 {
-                                    self.settings_canvas.fill_rect(cx0 + s(14.0), ry + row_h - 1.0, max_cw - s(28.0), 1.0, DIVIDER_COL, 1.0);
+                                    self.settings_canvas.fill_rect(cx0 + s(14.0), ry + row_h - 1.0, max_cw - s(28.0), 1.0, pal.divider, 1.0);
                                 }
                             }
                         }
@@ -13409,7 +13387,7 @@ impl App {
                     section_hdr!("Accent & Icons");
                     let cy = card_bg!(row_h * 2.0);
                     if in_view(cy, row_h) {
-                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, cy as i32, s(120.0) as i32, row_h as i32, "Accent color", self.settings_fonts.body, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, cy as i32, s(120.0) as i32, row_h as i32, "Accent color", self.settings_fonts.body, pal.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                         let sw_start = cx0 + max_cw - s(14.0) - s(64.0) - (ACCENT_SWATCHES.len() as f32 * s(24.0));
                         for (i, &sc) in ACCENT_SWATCHES.iter().enumerate() {
                             let sx = sw_start + i as f32 * s(24.0);
@@ -13421,7 +13399,7 @@ impl App {
                             self.settings_hits.push(HitRect::new(sx - s(10.0), sy_c - s(10.0), s(20.0), s(20.0), HitKind::SetAccentSwatch(sc)));
                         }
                         chip_btn!(cx0 + max_cw - s(70.0), cy + s(9.0), s(56.0), s(26.0), "Pick...", false, HitKind::PickColor(ColorId::Accent));
-                        self.settings_canvas.fill_rect(cx0 + s(14.0), cy + row_h - 1.0, max_cw - s(28.0), 1.0, DIVIDER_COL, 1.0);
+                        self.settings_canvas.fill_rect(cx0 + s(14.0), cy + row_h - 1.0, max_cw - s(28.0), 1.0, pal.divider, 1.0);
                     }
                     toggle_row!(cy + row_h, "Tint icons with accent color", "", self.settings.tint_icons_accent, ToggleId::TintIconsAccent, false);
                     y += row_h * 2.0 + s(16.0);
@@ -13429,17 +13407,17 @@ impl App {
                     section_hdr!("Typography & Controls");
                     let cy = card_bg!(row_h * 6.0);
                     if in_view(cy, row_h) {
-                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, cy as i32, s(130.0) as i32, row_h as i32, "Font family", self.settings_fonts.body, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, cy as i32, s(130.0) as i32, row_h as i32, "Font family", self.settings_fonts.body, pal.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                         chip_btn!(cx0 + max_cw - s(142.0), cy + s(9.0), s(60.0), s(26.0), "Sans", self.settings.font_choice == FontChoice::Sans, HitKind::SelectFont(FontChoice::Sans));
                         chip_btn!(cx0 + max_cw - s(74.0), cy + s(9.0), s(60.0), s(26.0), "Mono", self.settings.font_choice == FontChoice::Mono, HitKind::SelectFont(FontChoice::Mono));
-                        self.settings_canvas.fill_rect(cx0 + s(14.0), cy + row_h - 1.0, max_cw - s(28.0), 1.0, DIVIDER_COL, 1.0);
+                        self.settings_canvas.fill_rect(cx0 + s(14.0), cy + row_h - 1.0, max_cw - s(28.0), 1.0, pal.divider, 1.0);
                     }
                     if in_view(cy + row_h, row_h) {
                         let ry = cy + row_h;
-                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, ry as i32, s(130.0) as i32, row_h as i32, "Placeholder align", self.settings_fonts.body, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, ry as i32, s(130.0) as i32, row_h as i32, "Placeholder align", self.settings_fonts.body, pal.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                         chip_btn!(cx0 + max_cw - s(142.0), ry + s(9.0), s(60.0), s(26.0), "Left", self.settings.text_align == TextAlign::Left, HitKind::SelectAlign(TextAlign::Left));
                         chip_btn!(cx0 + max_cw - s(74.0), ry + s(9.0), s(60.0), s(26.0), "Center", self.settings.text_align == TextAlign::Center, HitKind::SelectAlign(TextAlign::Center));
-                        self.settings_canvas.fill_rect(cx0 + s(14.0), ry + row_h - 1.0, max_cw - s(28.0), 1.0, DIVIDER_COL, 1.0);
+                        self.settings_canvas.fill_rect(cx0 + s(14.0), ry + row_h - 1.0, max_cw - s(28.0), 1.0, pal.divider, 1.0);
                     }
                     toggle_row!(cy + row_h * 2.0, "Show search icon", "", self.settings.show_search_icon, ToggleId::ShowSearchIcon, true);
                     toggle_row!(cy + row_h * 3.0, "Show submit arrow", "", self.settings.show_submit_arrow, ToggleId::ShowSubmitArrow, true);
@@ -13477,14 +13455,14 @@ impl App {
                     toggle_row!(cy, "Enable animations", "Smooth hover, focus, and submit transitions", self.settings.animations_enabled, ToggleId::AnimationsEnabled, true);
                     if in_view(cy + row_h, row_h) {
                         let ry = cy + row_h;
-                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, ry as i32, s(120.0) as i32, row_h as i32, "Style", self.settings_fonts.body, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, ry as i32, s(120.0) as i32, row_h as i32, "Style", self.settings_fonts.body, pal.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                         let gap = s(6.0);
                         let cw_b = s(62.0);
                         let start_x = cx0 + max_cw - s(14.0) - cw_b * 4.0 - gap * 3.0;
                         for (i, st) in AnimStyle::ALL.iter().enumerate() {
                             chip_btn!(start_x + (cw_b + gap) * i as f32, ry + s(9.0), cw_b, s(26.0), st.label(), self.settings.anim_style == *st, HitKind::SelectAnimStyle(*st));
                         }
-                        self.settings_canvas.fill_rect(cx0 + s(14.0), ry + row_h - 1.0, max_cw - s(28.0), 1.0, DIVIDER_COL, 1.0);
+                        self.settings_canvas.fill_rect(cx0 + s(14.0), ry + row_h - 1.0, max_cw - s(28.0), 1.0, pal.divider, 1.0);
                     }
                     slider_row!(cy + row_h * 2.0, "Animation speed", SliderId::AnimSpeed, true);
                     toggle_row!(cy + row_h * 3.0, "Hover glow", "", self.settings.hover_glow, ToggleId::HoverGlow, true);
@@ -13505,7 +13483,7 @@ impl App {
                     );
                     if in_view(cy + row_h, row_h) {
                         let ry = cy + row_h;
-                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, ry as i32, s(96.0) as i32, row_h as i32, "Effect style", self.settings_fonts.body, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, ry as i32, s(96.0) as i32, row_h as i32, "Effect style", self.settings_fonts.body, pal.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                         let gap = s(5.0);
                         let cw_b = ((max_cw - s(130.0) - gap * 3.0) / 4.0).max(s(54.0));
                         let start_x = cx0 + max_cw - s(14.0) - cw_b * 4.0 - gap * 3.0;
@@ -13518,22 +13496,22 @@ impl App {
                             };
                             chip_btn!(start_x + (cw_b + gap) * i as f32, ry + s(9.0), cw_b, s(26.0), lbl, self.settings.typing_anim_style == *ts, HitKind::SelectTypingStyle(*ts));
                         }
-                        self.settings_canvas.fill_rect(cx0 + s(14.0), ry + row_h - 1.0, max_cw - s(28.0), 1.0, DIVIDER_COL, 1.0);
+                        self.settings_canvas.fill_rect(cx0 + s(14.0), ry + row_h - 1.0, max_cw - s(28.0), 1.0, pal.divider, 1.0);
                     }
                     if in_view(cy + row_h * 2.0, row_h) {
                         let ry = cy + row_h * 2.0;
-                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, ry as i32, s(110.0) as i32, row_h as i32, "Bar position", self.settings_fonts.body, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, ry as i32, s(110.0) as i32, row_h as i32, "Bar position", self.settings_fonts.body, pal.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                         let gap = s(6.0);
                         let cw_b = s(70.0);
                         let start_x = cx0 + max_cw - s(14.0) - cw_b * 3.0 - gap * 2.0;
                         for (i, tp) in TypingBarPos::ALL.iter().enumerate() {
                             chip_btn!(start_x + (cw_b + gap) * i as f32, ry + s(9.0), cw_b, s(26.0), tp.label(), self.settings.typing_bar_pos == *tp, HitKind::SelectTypingPos(*tp));
                         }
-                        self.settings_canvas.fill_rect(cx0 + s(14.0), ry + row_h - 1.0, max_cw - s(28.0), 1.0, DIVIDER_COL, 1.0);
+                        self.settings_canvas.fill_rect(cx0 + s(14.0), ry + row_h - 1.0, max_cw - s(28.0), 1.0, pal.divider, 1.0);
                     }
                     if in_view(cy + row_h * 3.0, row_h) {
                         let ry = cy + row_h * 3.0;
-                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, ry as i32, s(120.0) as i32, row_h as i32, "Effect color", self.settings_fonts.body, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, ry as i32, s(120.0) as i32, row_h as i32, "Effect color", self.settings_fonts.body, pal.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                         let sw_start = cx0 + max_cw - s(14.0) - s(64.0) - (ACCENT_SWATCHES.len() as f32 * s(24.0));
                         for (i, &sc) in ACCENT_SWATCHES.iter().enumerate() {
                             let sx = sw_start + i as f32 * s(24.0);
@@ -13545,7 +13523,7 @@ impl App {
                             self.settings_hits.push(HitRect::new(sx - s(10.0), sy_c - s(10.0), s(20.0), s(20.0), HitKind::SetTypingSwatch(sc)));
                         }
                         chip_btn!(cx0 + max_cw - s(70.0), ry + s(9.0), s(56.0), s(26.0), "Pick...", false, HitKind::PickColor(ColorId::TypingAccent));
-                        self.settings_canvas.fill_rect(cx0 + s(14.0), ry + row_h - 1.0, max_cw - s(28.0), 1.0, DIVIDER_COL, 1.0);
+                        self.settings_canvas.fill_rect(cx0 + s(14.0), ry + row_h - 1.0, max_cw - s(28.0), 1.0, pal.divider, 1.0);
                     }
                     slider_row!(cy + row_h * 4.0, "Bar thickness", SliderId::TypingThickness, true);
                     slider_row!(cy + row_h * 5.0, "Glow intensity", SliderId::TypingGlow, false);
@@ -13586,7 +13564,7 @@ impl App {
                             } else if self.hotkey_capturing {
                                 accent
                             } else {
-                                TEXT_MUTED
+                                pal.text_muted
                             };
                             self.settings_canvas.draw_text_opaque(
                                 (cx0 + s(14.0)) as i32,
@@ -13595,7 +13573,7 @@ impl App {
                                 s(20.0) as i32,
                                 "Summon shortcut",
                                 self.settings_fonts.body_bold,
-                                TEXT_PRIMARY,
+                                pal.text_primary,
                                 DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                             );
                             self.settings_canvas.draw_text_opaque(
@@ -13621,7 +13599,7 @@ impl App {
                             let by = htop + s(15.0);
                             chip_btn!(cap_x, by, cap_w, s(28.0), &cap_lbl, self.hotkey_capturing, HitKind::Button(BtnId::CaptureHotkey));
                             chip_btn!(rst_x, by, rst_w, s(28.0), "Reset to default", false, HitKind::Button(BtnId::ResetHotkey));
-                            self.settings_canvas.fill_rect(cx0 + s(14.0), htop + hk_hdr_h - 1.0, max_cw - s(28.0), 1.0, DIVIDER_COL, 1.0);
+                            self.settings_canvas.fill_rect(cx0 + s(14.0), htop + hk_hdr_h - 1.0, max_cw - s(28.0), 1.0, pal.divider, 1.0);
                         }
                         let active_cfg = self.hotkey_active.format_config();
                         for (i, preset) in hotkey::PRESETS.iter().enumerate() {
@@ -13636,10 +13614,10 @@ impl App {
                                     s(19.0) as i32,
                                     preset.label,
                                     self.settings_fonts.body_bold,
-                                    TEXT_PRIMARY,
+                                    pal.text_primary,
                                     DT_LEFT | DT_VCENTER | DT_SINGLELINE,
                                 );
-                                let note_col = if preset.is_warning { rgb(255, 190, 92) } else { TEXT_MUTED };
+                                let note_col = if preset.is_warning { rgb(255, 190, 92) } else { pal.text_muted };
                                 self.settings_canvas.draw_text_opaque(
                                     (cx0 + s(40.0)) as i32,
                                     (ry + s(23.0)) as i32,
@@ -13652,7 +13630,7 @@ impl App {
                                 );
                                 self.settings_hits.push(HitRect::new(cx0, ry, max_cw, hk_row_h, HitKind::SelectHotkeyPreset(i)));
                                 if i + 1 < hotkey::PRESETS.len() {
-                                    self.settings_canvas.fill_rect(cx0 + s(40.0), ry + hk_row_h - 1.0, max_cw - s(54.0), 1.0, DIVIDER_COL, 1.0);
+                                    self.settings_canvas.fill_rect(cx0 + s(40.0), ry + hk_row_h - 1.0, max_cw - s(54.0), 1.0, pal.divider, 1.0);
                                 }
                             }
                         }
@@ -13668,11 +13646,11 @@ impl App {
                         if in_view(ry, lh) {
                             let sel = self.settings.window_layer == *layer;
                             self.settings_canvas.draw_radio(cx0 + s(22.0), ry + lh * 0.5, s(8.0), sel, accent);
-                            self.settings_canvas.draw_text_opaque((cx0 + s(40.0)) as i32, (ry + s(6.0)) as i32, (max_cw - s(54.0)) as i32, s(20.0) as i32, layer.label(), self.settings_fonts.body_bold, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                            self.settings_canvas.draw_text_opaque((cx0 + s(40.0)) as i32, (ry + s(25.0)) as i32, (max_cw - s(54.0)) as i32, s(18.0) as i32, layer.description(), self.settings_fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                            self.settings_canvas.draw_text_opaque((cx0 + s(40.0)) as i32, (ry + s(6.0)) as i32, (max_cw - s(54.0)) as i32, s(20.0) as i32, layer.label(), self.settings_fonts.body_bold, pal.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                            self.settings_canvas.draw_text_opaque((cx0 + s(40.0)) as i32, (ry + s(25.0)) as i32, (max_cw - s(54.0)) as i32, s(18.0) as i32, layer.description(), self.settings_fonts.small, pal.text_muted, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                             self.settings_hits.push(HitRect::new(cx0, ry, max_cw, lh, HitKind::SelectLayer(*layer)));
                             if i + 1 < 3 {
-                                self.settings_canvas.fill_rect(cx0 + s(40.0), ry + lh - 1.0, max_cw - s(54.0), 1.0, DIVIDER_COL, 1.0);
+                                self.settings_canvas.fill_rect(cx0 + s(40.0), ry + lh - 1.0, max_cw - s(54.0), 1.0, pal.divider, 1.0);
                             }
                         }
                     }
@@ -13691,7 +13669,7 @@ impl App {
                     let cy = card_bg!(ph_card);
                     if in_view(cy, ph_card) {
                         let coord = format!("Current position: X = {}, Y = {} px", self.widget_pos_x, self.widget_pos_y);
-                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (cy + s(6.0)) as i32, (max_cw - s(130.0)) as i32, s(30.0) as i32, &coord, self.settings_fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (cy + s(6.0)) as i32, (max_cw - s(130.0)) as i32, s(30.0) as i32, &coord, self.settings_fonts.small, pal.text_muted, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                         chip_btn!(cx0 + max_cw - s(112.0), cy + s(10.0), s(98.0), s(26.0), "Save Current", true, HitKind::Button(BtnId::SaveCurrentPos));
                         let gap = s(6.0);
                         let bw = (max_cw - s(28.0) - gap * 4.0) / 5.0;
@@ -13711,8 +13689,8 @@ impl App {
                     let cy = card_bg!(cfg_h);
                     if in_view(cy, cfg_h) {
                         let p = config_path().to_string_lossy().to_string();
-                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (cy + s(8.0)) as i32, (max_cw - s(126.0)) as i32, s(20.0) as i32, "Ultra-light searchify.cfg (key=value)", self.settings_fonts.body_bold, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (cy + s(29.0)) as i32, (max_cw - s(126.0)) as i32, s(18.0) as i32, &p, self.settings_fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (cy + s(8.0)) as i32, (max_cw - s(126.0)) as i32, s(20.0) as i32, "Ultra-light searchify.cfg (key=value)", self.settings_fonts.body_bold, pal.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (cy + s(29.0)) as i32, (max_cw - s(126.0)) as i32, s(18.0) as i32, &p, self.settings_fonts.small, pal.text_muted, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                         chip_btn!(cx0 + max_cw - s(106.0), cy + s(15.0), s(92.0), s(28.0), "Open Folder", false, HitKind::Button(BtnId::OpenConfigFolder));
                     }
                     y += cfg_h + s(16.0);
@@ -13720,17 +13698,17 @@ impl App {
                     section_hdr!("Maintenance");
                     let cy = card_bg!(row_h * 2.0);
                     if in_view(cy, row_h) {
-                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, cy as i32, (max_cw - s(140.0)) as i32, row_h as i32, "Move widget back to default top-center", self.settings_fonts.body, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, cy as i32, (max_cw - s(140.0)) as i32, row_h as i32, "Move widget back to default top-center", self.settings_fonts.body, pal.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                         chip_btn!(cx0 + max_cw - s(120.0), cy + s(9.0), s(106.0), s(26.0), "Reset Position", false, HitKind::Button(BtnId::ResetPosition));
-                        self.settings_canvas.fill_rect(cx0 + s(14.0), cy + row_h - 1.0, max_cw - s(28.0), 1.0, DIVIDER_COL, 1.0);
+                        self.settings_canvas.fill_rect(cx0 + s(14.0), cy + row_h - 1.0, max_cw - s(28.0), 1.0, pal.divider, 1.0);
                     }
                     if in_view(cy + row_h, row_h) {
                         let ry = cy + row_h;
-                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, ry as i32, (max_cw - s(150.0)) as i32, row_h as i32, "Restore defaults (keeps startup & updates)", self.settings_fonts.body, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, ry as i32, (max_cw - s(150.0)) as i32, row_h as i32, "Restore defaults (keeps startup & updates)", self.settings_fonts.body, pal.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                         let lbl = if self.settings_reset_confirm { "Confirm Reset" } else { "Reset Defaults" };
-                        let col_bg = if self.settings_reset_confirm { DANGER_RED } else { BTN_SEC_BG };
+                        let col_bg = if self.settings_reset_confirm { DANGER_RED } else { pal.btn_sec_bg };
                         let idx = self.settings_hits.len();
-                        let bg = if !self.settings_reset_confirm && self.settings_hover == Some(idx) { BTN_SEC_HOVER } else { col_bg };
+                        let bg = if !self.settings_reset_confirm && self.settings_hover == Some(idx) { pal.btn_sec_hover } else { col_bg };
                         self.settings_canvas.fill_round_rect(cx0 + max_cw - s(120.0), ry + s(9.0), s(106.0), s(26.0), s(7.0), bg, 1.0);
                         self.settings_canvas.draw_text_opaque((cx0 + max_cw - s(120.0)) as i32, (ry + s(9.0)) as i32, s(106.0) as i32, s(26.0) as i32, lbl, self.settings_fonts.small, rgb(255, 255, 255), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                         self.settings_hits.push(HitRect::new(cx0 + max_cw - s(120.0), ry + s(9.0), s(106.0), s(26.0), HitKind::Button(BtnId::ResetDefaults)));
@@ -13748,8 +13726,8 @@ impl App {
                         } else {
                             "OS build, DPI, monitors, eff_blur, HWND & DWM state".to_string()
                         };
-                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (cy + s(8.0)) as i32, (max_cw - s(144.0)) as i32, s(20.0) as i32, "Diagnostics & Bug Report", self.settings_fonts.body_bold, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (cy + s(29.0)) as i32, (max_cw - s(144.0)) as i32, s(18.0) as i32, &sub, self.settings_fonts.small, if !self.settings_diag_msg.is_empty() { rgb(48, 209, 88) } else { TEXT_MUTED }, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (cy + s(8.0)) as i32, (max_cw - s(144.0)) as i32, s(20.0) as i32, "Diagnostics & Bug Report", self.settings_fonts.body_bold, pal.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(14.0)) as i32, (cy + s(29.0)) as i32, (max_cw - s(144.0)) as i32, s(18.0) as i32, &sub, self.settings_fonts.small, if !self.settings_diag_msg.is_empty() { rgb(48, 209, 88) } else { pal.text_muted }, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                         chip_btn!(cx0 + max_cw - s(126.0), cy + s(15.0), s(112.0), s(28.0), "Copy Diagnostics", false, HitKind::Button(BtnId::CopyDiagnostics));
                     }
                     y += dg_h + s(16.0);
@@ -13761,8 +13739,8 @@ impl App {
                         self.settings_canvas.fill_circle(cx0 + s(32.0), cy + ab_h * 0.5, s(16.0), rgb(28, 28, 32), 1.0);
                         self.settings_canvas.stroke_circle(cx0 + s(32.0), cy + ab_h * 0.5, s(16.0), 1.2, rgb(76, 76, 84), 1.0);
                         self.settings_canvas.icon_search(cx0 + s(32.0), cy + ab_h * 0.5, s(17.0), rgb(236, 236, 240), 1.0);
-                        self.settings_canvas.draw_text_opaque((cx0 + s(60.0)) as i32, (cy + s(14.0)) as i32, (max_cw - s(180.0)) as i32, s(24.0) as i32, &format!("{} {} ({})", APP_NAME, APP_VERSION_LABEL, APP_VERSION), self.settings_fonts.heading, TEXT_PRIMARY, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                        self.settings_canvas.draw_text_opaque((cx0 + s(60.0)) as i32, (cy + s(40.0)) as i32, (max_cw - s(180.0)) as i32, s(20.0) as i32, "Pure Win32 + SDF renderer · zero dependencies", self.settings_fonts.small, TEXT_MUTED, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(60.0)) as i32, (cy + s(14.0)) as i32, (max_cw - s(180.0)) as i32, s(24.0) as i32, &format!("{} {} ({})", APP_NAME, APP_VERSION_LABEL, APP_VERSION), self.settings_fonts.heading, pal.text_primary, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                        self.settings_canvas.draw_text_opaque((cx0 + s(60.0)) as i32, (cy + s(40.0)) as i32, (max_cw - s(180.0)) as i32, s(20.0) as i32, "Pure Win32 + SDF renderer · zero dependencies", self.settings_fonts.small, pal.text_muted, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                         chip_btn!(cx0 + max_cw - s(112.0), cy + s(24.0), s(98.0), s(28.0), "Open GitHub", false, HitKind::Button(BtnId::OpenGithubRepo));
                     }
                     y += ab_h + s(24.0);
@@ -13772,27 +13750,27 @@ impl App {
 
         // Clip overflow above header cleanly (repaint header strip background over scrolled edge)
         let _ = prev_hit_start;
-        self.settings_canvas.fill_rect(sb_w as f32, 0.0, (cw - sb_w) as f32, hdr_h as f32 - 1.0, CONTENT_BG, 1.0);
+        self.settings_canvas.fill_rect(sb_w as f32, 0.0, (cw - sb_w) as f32, hdr_h as f32 - 1.0, pal.content_bg, 1.0);
         // Re-draw header widgets on top so scrolled content never peeks into header
         {
-            self.settings_canvas.fill_rect(sb_w as f32, hdr_h as f32 - 1.0, (cw - sb_w) as f32, 1.0, DIVIDER_COL, 1.0);
+            self.settings_canvas.fill_rect(sb_w as f32, hdr_h as f32 - 1.0, (cw - sb_w) as f32, 1.0, pal.divider, 1.0);
             let hdr_hit_hov = |hits: &[HitRect], target: HitKind, hov: Option<usize>| -> bool {
                 hov.and_then(|i| hits.get(i)).map(|h| h.kind == target).unwrap_or(false)
             };
             if hdr_hit_hov(&self.settings_hits, HitKind::ToggleSidebar, self.settings_hover) {
                 self.settings_canvas.fill_round_rect(hx, by_hdr, btn_sz, btn_sz, s(6.0), rgb(52, 52, 56), 1.0);
             }
-            self.settings_canvas.icon_sidebar(hx + btn_sz * 0.5, hcy, s(15.0), TEXT_PRIMARY, 0.9);
+            self.settings_canvas.icon_sidebar(hx + btn_sz * 0.5, hcy, s(15.0), pal.text_primary, 0.9);
             let can_back = self.settings_hist_idx > 0;
             if hdr_hit_hov(&self.settings_hits, HitKind::NavBack, self.settings_hover) {
                 self.settings_canvas.fill_round_rect(bx_back, by_hdr, btn_sz, btn_sz, s(6.0), rgb(52, 52, 56), 1.0);
             }
-            self.settings_canvas.icon_chevron(bx_back + btn_sz * 0.5, hcy, s(13.0), true, if can_back { TEXT_PRIMARY } else { TEXT_MUTED }, if can_back { 0.95 } else { 0.45 });
+            self.settings_canvas.icon_chevron(bx_back + btn_sz * 0.5, hcy, s(13.0), true, if can_back { pal.text_primary } else { pal.text_muted }, if can_back { 0.95 } else { 0.45 });
             let can_fwd = self.settings_hist_idx + 1 < self.settings_history.len();
             if hdr_hit_hov(&self.settings_hits, HitKind::NavForward, self.settings_hover) {
                 self.settings_canvas.fill_round_rect(bx_fwd, by_hdr, btn_sz, btn_sz, s(6.0), rgb(52, 52, 56), 1.0);
             }
-            self.settings_canvas.icon_chevron(bx_fwd + btn_sz * 0.5, hcy, s(13.0), false, if can_fwd { TEXT_PRIMARY } else { TEXT_MUTED }, if can_fwd { 0.95 } else { 0.45 });
+            self.settings_canvas.icon_chevron(bx_fwd + btn_sz * 0.5, hcy, s(13.0), false, if can_fwd { pal.text_primary } else { pal.text_muted }, if can_fwd { 0.95 } else { 0.45 });
             self.settings_canvas.draw_text_opaque(
                 (bx_fwd + btn_sz + s(12.0)).round() as i32,
                 0,
@@ -13800,17 +13778,17 @@ impl App {
                 hdr_h,
                 title_str,
                 self.settings_fonts.heading,
-                TEXT_PRIMARY,
+                pal.text_primary,
                 DT_LEFT | DT_VCENTER | DT_SINGLELINE,
             );
             if self.settings_hover == Some(idx_min) {
                 self.settings_canvas.fill_rect(x_min, 0.0, wctrl_w, hdr_h as f32 - 1.0, rgb(52, 52, 56), 1.0);
             }
-            self.settings_canvas.line_aa(x_min + wctrl_w * 0.5 - s(5.5), hcy, x_min + wctrl_w * 0.5 + s(5.5), hcy, 1.3 * dpi, TEXT_PRIMARY, 0.9);
+            self.settings_canvas.line_aa(x_min + wctrl_w * 0.5 - s(5.5), hcy, x_min + wctrl_w * 0.5 + s(5.5), hcy, 1.3 * dpi, pal.text_primary, 0.9);
             if self.settings_hover == Some(idx_max) {
                 self.settings_canvas.fill_rect(x_max, 0.0, wctrl_w, hdr_h as f32 - 1.0, rgb(52, 52, 56), 1.0);
             }
-            self.settings_canvas.stroke_round_rect(x_max + wctrl_w * 0.5 - s(5.0), hcy - s(5.0), s(10.0), s(10.0), s(1.5), 1.2 * dpi, TEXT_PRIMARY, 0.9);
+            self.settings_canvas.stroke_round_rect(x_max + wctrl_w * 0.5 - s(5.0), hcy - s(5.0), s(10.0), s(10.0), s(1.5), 1.2 * dpi, pal.text_primary, 0.9);
             if self.settings_hover == Some(idx_cls) {
                 self.settings_canvas.fill_rect(x_close, 0.0, wctrl_w, hdr_h as f32 - 1.0, DANGER_RED, 1.0);
             }
@@ -13835,8 +13813,8 @@ impl App {
             let tw = s(124.0);
             let th = s(26.0);
             self.settings_canvas.fill_round_rect(tx as f32, ty as f32, tw, th, s(6.0), rgb(24, 24, 26), 0.98);
-            self.settings_canvas.stroke_round_rect(tx as f32, ty as f32, tw, th, s(6.0), 1.0, CARD_BORDER, 1.0);
-            self.settings_canvas.draw_text_opaque(tx, ty, tw as i32, th as i32, tab.title(), self.settings_fonts.small, TEXT_PRIMARY, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            self.settings_canvas.stroke_round_rect(tx as f32, ty as f32, tw, th, s(6.0), 1.0, pal.card_border, 1.0);
+            self.settings_canvas.draw_text_opaque(tx, ty, tw as i32, th as i32, tab.title(), self.settings_fonts.small, pal.text_primary, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
 
         // Sync native child EDIT positions
